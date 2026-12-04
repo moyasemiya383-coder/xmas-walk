@@ -31,6 +31,10 @@
   .close{margin-top:14px;width:100%;padding:10px;border-radius:10px;background:linear-gradient(180deg,#ffd27a,#e0a84a);color:#2a1a00;border:none;font-weight:700;cursor:pointer;}
   #loader{position:fixed;inset:0;background:radial-gradient(circle at 50% 35%,#1a1030,#0a0612);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:30;color:var(--ui2);font-size:14px;gap:14px;transition:opacity .6s;}
   #loader.hide{opacity:0;pointer-events:none;}
+  #loader.wait{cursor:pointer;}
+  #loader.wait #loaderMsg{font-size:17px;animation:lpulse 1.6s ease-in-out infinite;}
+  #loader.wait .bar{opacity:.2;}
+  @keyframes lpulse{0%,100%{opacity:.5}50%{opacity:1}}
   .bar{width:220px;height:4px;background:#2a1a3e;border-radius:2px;overflow:hidden;}
   .bar>div{height:100%;width:0;background:linear-gradient(90deg,#ffd27a,#ff7a59);transition:width .2s;}
   #autoBadge{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:rgba(10,6,18,.8);border:1px solid rgba(255,210,122,.35);color:var(--ui2);padding:6px 14px;border-radius:999px;font-size:12px;letter-spacing:1px;z-index:9;opacity:0;transition:opacity .3s;pointer-events:none;}
@@ -1582,6 +1586,7 @@ function updateManual(dt,mx,mz){
 
 // ═══════════════════ INPUT ═══════════════════
 const keys={};
+let started=false;
 function activity(){lastActivity=performance.now();if(autoMode&&!wakeLock)reqWake();}
 let wakeLock=null;
 async function reqWake(){
@@ -1615,6 +1620,7 @@ function keyVector(){
 let joyId=null,joyBase=null,joyVec=[0,0],lookId=null,lookLast=null;
 const joyZone=document.getElementById('joystickZone'),joyKnob=document.getElementById('joystickKnob');
 addEventListener('pointerdown',e=>{
+  if(!started)return;
   lockPortrait();
   initAudio();
   if(e.clientX<innerWidth*0.45&&joyId===null){
@@ -1834,10 +1840,26 @@ function boot(){
   el.prog.style.width=(100*(1-bootList.length/bootTotal))+'%';
   el.loaderMsg.textContent=bootMsgs[Math.min(bootMsgs.length-1,Math.floor((1-bootList.length/bootTotal)*bootMsgs.length))];
   if(bootList.length){requestAnimationFrame(boot);return;}
-  el.loader.classList.add('hide');
-  el.topright.classList.add('hidden');
-  el.autoBadge.classList.add('show');
-  requestAnimationFrame(loop);
+  el.loaderMsg.textContent='🎄 Коснитесь, чтобы начать прогулку';
+  el.loader.classList.add('wait');
+  const startGame=()=>{
+    if(started)return;
+    started=true;
+    el.loader.classList.remove('wait');
+    el.loader.classList.add('hide');
+    el.topright.classList.add('hidden');
+    el.autoBadge.classList.add('show');
+    initAudio();
+    if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});
+    requestAnimationFrame(loop);
+  };
+  addEventListener('pointerdown',startGame);
+  addEventListener('keydown',startGame);
+  const gpPoll=setInterval(()=>{
+    if(started){clearInterval(gpPoll);return;}
+    const gps=navigator.getGamepads?navigator.getGamepads():[];
+    for(const gp of gps){if(gp&&gp.connected&&gp.buttons&&gp.buttons.some&&gp.buttons.some(b=>b&&b.pressed)){startGame();break;}}
+  },300);
 }
 boot();
 </script>
