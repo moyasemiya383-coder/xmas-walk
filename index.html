@@ -399,7 +399,7 @@ function tent(B,x,z,rng,scale,open){
   const P=[];
   for(let k=0;k<4;k++){
     const a=ra+k*Math.PI/2;
-    const px=x+Math.cos(a)*2.6*s, pz=z+Math.sin(a)*2.6*s;
+    const px=x+Math.sin(a)*2.6*s, pz=z+Math.cos(a)*2.6*s;
     P.push([px,pz]);
     push(B.solid,CYL5,0x6a5a44,px,ph/2,pz,0,0.07*s,ph,0.07*s);
   }
@@ -499,7 +499,7 @@ function building(B,cx,cz,w,d,fl,rng,shops){
         const list=lit?B.emi:B.solid;
         if(ax==='z') push(list,BOX,wcol,px,wy,pz,0,1.15,1.5,0.06);
         else push(list,BOX,wcol,px,wy,pz,0,0.06,1.5,1.15);
-        if(lit&&rng()<0.22) pt(B,px,wy,pz+(ax==='z'?off/2:0),WARM,1.45);
+        if(lit&&rng()<0.22) pt(B,px,wy,pz+(ax==='z'?Math.sign(off)*0.15:0),WARM,1.45);
       }
       if(litE(rng)) anchor(B,ax==='z'?cx:cx+off/2,wy,ax==='z'?cz+off/2:cz);
     }
@@ -521,13 +521,13 @@ function building(B,cx,cz,w,d,fl,rng,shops){
         else push(B.emi,BOX,0xfff8e6,px+0.03,1.5,pz+rand(-0.8,0.8),0,0.02,2.6,0.22);
         // навес
         const ac=pick(AWNING,rng);
-        if(ax==='z') pushE(B.solid,BOX,ac,px,3.15,pz+off/2*1.18,0.35,0,0,2.6,0.1,1.2);
-        else pushE(B.solid,BOX,ac,px+off/2*1.18,3.15,pz,0,0,0.35*off/2>0?0.35:-0.35,1.2,0.1,2.6);
+        if(ax==='z') pushE(B.solid,BOX,ac,px,3.15,pz+Math.sign(off)*0.55,off>0?0.35:-0.35,0,0,2.6,0.1,1.2);
+        else pushE(B.solid,BOX,ac,px+Math.sign(off)*0.55,3.15,pz,0,0,off>0?-0.35:0.35,1.2,0.1,2.6);
         // вывеска
         const sc=pick([0xff6a5a,0x5ad0ff,0xffd25a,0x7aff9a,0xff8ae0],rng);
         if(ax==='z') push(B.emi,BOX,sc,px,3.75,pz+Math.sign(off)*0.05,0,2.3,0.55,0.1);
         else push(B.emi,BOX,sc,px+Math.sign(off)*0.05,3.75,pz,0,0.1,0.55,2.3);
-        pt(B,px,3.9,pz+(ax==='z'?off/2:0),sc,1.5);
+        pt(B,px,3.9,pz+(ax==='z'?Math.sign(off)*0.25:0),sc,1.5);
         anchor(B,px,2.2,pz);
       }
     }
@@ -577,7 +577,7 @@ function monumental(B,cx,cz,rng){
   pt(B,cx,16.9,cz,0xffd86a,4.0);
   // арки-окна с подсветкой со всех сторон
   for(let i=0;i<7;i++){
-    const px=cx-7.5+i*2.5;
+    const px=cx-6.75+i*2.25;
     push(B.emi,BOX,0xffe2ae,px,4.8,cz+4.78,0,1.0,2.4,0.06);
     push(B.emi,BOX,0xffd9a8,px,4.8,cz-4.78,0,1.0,2.4,0.06);
   }
