@@ -237,11 +237,12 @@ const HAIR=[0x2a1a10,0x4a2a14,0x8a5a2a,0xd4b060,0xe8e8e8,0x883020,0x3050a0,0xd45
 const CAR_COLORS=[0xa03030,0x305090,0xc0c0c8,0x2e6a4a,0xc4a030,0x505058,0x7a4020];
 
 // ═══════════════════ WORLD CONSTANTS ═══════════════════
-const CELL=44, ROAD_W=14, SW_W=3.5;
-const CORE=CELL-ROAD_W-SW_W*2;          // 23
-const HC=CORE/2;                        // 11.5
+const CELL=44, ROAD_W=16, CURB_W=1, SW_W=3;
+const CORE=CELL-ROAD_W-2*(SW_W+CURB_W); // 20
+const HC=CORE/2;                        // 10
+const SW_MID=HC+SW_W/2;                 // 11.5 — ось тротуара
+const CURB_MID=HC+SW_W+CURB_W/2;        // 13.5 — бордюрная полоса, на ней стоят столбы
 const R=3;                              // радиус чанков (бесконечная генерация по ходу)
-const LAMP_TAU=22-5.25;                 // 16.75 — линия тротуара
 const SNOW_TOP=0xdfe8f8, ASPH=0x33333f, ASPH2=0x2b2b36;
 
 // ── Типы ячеек (детерминированные, мир бесконечен во все стороны) ──
@@ -546,30 +547,30 @@ function fountain(B,x,z,rng){
 const TRI=(()=>{const g=new THREE.CylinderGeometry(1,1,1,3);g.rotateZ(Math.PI/2);g.rotateX(-Math.PI/2);return g;})();
 // Монументальное здание (для гранд-площади), фасад смотрит на +z
 function monumental(B,cx,cz,rng){
-  push(B.solid,BOX,0xb0a890,cx,0.5,cz,0,24,1.0,16);
-  push(B.solid,BOX,0xbcb4a0,cx,1.4,cz,0,22,0.9,14);
-  push(B.solid,BOX,0xc8c0aa,cx,6.0,cz,0,20,9.0,12);
-  for(let i=0;i<8;i++){
-    const px=cx-8.75+i*2.5;
-    push(B.solid,CYL6,0xd8d0ba,px,5.6,cz+6.3,0,0.5,7.6,0.5);
+  push(B.solid,BOX,0xb0a890,cx,0.5,cz,0,19,1.0,13);
+  push(B.solid,BOX,0xbcb4a0,cx,1.3,cz,0,17,0.8,11.5);
+  push(B.solid,BOX,0xc8c0aa,cx,5.6,cz,0,15,7.6,9.5);
+  for(let i=0;i<7;i++){
+    const px=cx-7.5+i*2.5;
+    push(B.solid,CYL6,0xd8d0ba,px,5.0,cz+5.1,0,0.5,6.8,0.5);
   }
-  push(B.solid,BOX,0xc0b8a2,cx,10.0,cz,0,21,1.4,13);
-  push(B.solid,TRI,0xc4bcA6,cx,11.6,cz+6.0,0,20,3.0,4);
-  push(B.solid,SPH,0xc4bcA6,cx,13.4,cz,0,4.0,4.0,4.0);
-  push(B.solid,CYL5,0xb0a890,cx,15.4,cz,0,0.3,2.6,0.3);
-  push(B.solid,SPH,0xffd86a,cx,17.2,cz,0,0.5,0.5,0.5);
-  pt(B,cx,17.2,cz,0xffd86a,4.0);
+  push(B.solid,BOX,0xc0b8a2,cx,9.9,cz,0,16,1.3,10.5);
+  push(B.solid,TRI,0xc4bcA6,cx,11.5,cz+5.1,0,14,2.8,3.6);
+  push(B.solid,SPH,0xc4bcA6,cx,13.2,cz,0,3.6,3.6,3.6);
+  push(B.solid,CYL5,0xb0a890,cx,15.2,cz,0,0.3,2.4,0.3);
+  push(B.solid,SPH,0xffd86a,cx,16.9,cz,0,0.5,0.5,0.5);
+  pt(B,cx,16.9,cz,0xffd86a,4.0);
   // окна-арки подсвечены
-  for(let i=0;i<8;i++){
-    const px=cx-8.75+i*2.5;
-    push(B.emi,BOX,0xffe2ae,px,5.2,cz+6.62,0,1.0,2.6,0.06);
+  for(let i=0;i<7;i++){
+    const px=cx-7.5+i*2.5;
+    push(B.emi,BOX,0xffe2ae,px,4.8,cz+4.85,0,1.0,2.4,0.06);
   }
-  garland(B,cx-10.5,10.9,cz+6.6,cx+10.5,10.9,cz+6.6,0.3,0.7,rng,FEST);
-  garland(B,cx-10.5,1.9,cz+8.05,cx+10.5,1.9,cz+8.05,0.2,0.7,rng,FEST);
-  anchor(B,cx,6,cz+7);
-  aabb(B,cx,cz,11,8);
+  garland(B,cx-7.5,10.7,cz+5.35,cx+7.5,10.7,cz+5.35,0.3,0.7,rng,FEST);
+  garland(B,cx-8.5,1.9,cz+6.6,cx+8.5,1.9,cz+6.6,0.2,0.7,rng,FEST);
+  anchor(B,cx,6,cz+6);
+  aabb(B,cx,cz,9.5,6.75);
   // баннер "С РОЖДЕСТВОМ"
-  addBanner(B,cx,12.6,cz+6.75,0,9,1.8,'С РОЖДЕСТВОМ!','#7a1f2e','#ffe2ae');
+  addBanner(B,cx,12.4,cz+5.6,0,8,1.6,'С РОЖДЕСТВОМ!','#7a1f2e','#ffe2ae');
 }
 // Сцена для выступлений
 function stage(B,cx,cz,rng){
@@ -618,10 +619,10 @@ function addBanner(B,x,y,z,ry,w,h,text,bg,fg){
 function buildCity(B,ox,oz,rng){
   const p=rng();
   if(p<0.30){
-    building(B,ox,oz,rand2(rng,18,21.5),rand2(rng,18,21.5),3+Math.floor(rng()*6),rng,true);
+    building(B,ox,oz,rand2(rng,16,19),rand2(rng,16,19),3+Math.floor(rng()*6),rng,true);
   } else if(p<0.58){
     const gap=2.4, half=(CORE-gap)/2;
-    const d1=rand2(rng,17,20), d2=rand2(rng,17,20);
+    const d1=rand2(rng,16,19), d2=rand2(rng,16,19);
     building(B,ox-half/2-gap/2,oz,half,d1,3+Math.floor(rng()*5),rng,true);
     building(B,ox+half/2+gap/2,oz,half,d2,3+Math.floor(rng()*6),rng,true);
     // узкий переулок с гирляндами
@@ -629,33 +630,32 @@ function buildCity(B,ox,oz,rng){
       garland(B,ox-gap/2-0.4,4.3+i*0.7,oz-d1/2+2,ox-gap/2-0.4,4.3+i*0.7,oz+d1/2-2,0.12,0.7,rng,FEST);
     binBox(B,ox-1,oz-d1/2+1.5); binBox(B,ox+1,oz+d2/2-1.5);
   } else if(p<0.82){
-    const s=5.6;
+    const s=5.2;
     for(const qx of[-1,1])for(const qz of[-1,1]){
       if(rng()<0.88)
-        building(B,ox+qx*s,oz+qz*s,rand2(rng,8.2,10.2),rand2(rng,8.2,10.2),2+Math.floor(rng()*4),rng,true);
+        building(B,ox+qx*s,oz+qz*s,rand2(rng,7.6,9.2),rand2(rng,7.6,9.2),2+Math.floor(rng()*4),rng,true);
       else firTree(B,ox+qx*s,oz+qz*s,1.2,rng,true);
     }
     binBox(B,ox,oz);
   } else {
-    building(B,ox-4,oz,13,rand2(rng,18,21),3+Math.floor(rng()*5),rng,true);
-    building(B,ox+7.5,oz-6,7,8,2+Math.floor(rng()*3),rng,true);
-    building(B,ox+7.5,oz+6.5,7,8,2+Math.floor(rng()*3),rng,true);
+    building(B,ox-3.5,oz,12,rand2(rng,16,19),3+Math.floor(rng()*5),rng,true);
+    building(B,ox+6.2,oz-5.8,6.6,7.6,2+Math.floor(rng()*3),rng,true);
+    building(B,ox+6.2,oz+5.8,6.6,7.6,2+Math.floor(rng()*3),rng,true);
   }
-  if(rng()<0.3) lampPost(B,ox,oz,rng);
 }
 function rand2(rng,a,b){return a+rng()*(b-a);}
 function buildRes(B,ox,oz,rng){
   // забор по периметру
-  for(let i=-10;i<=10;i+=2.5){
+  for(let i=-9;i<=9;i+=2.5){
     if(Math.abs(i)<1.6) continue;
-    push(B.solid,BOX,0x7a6a52,ox+i,0.5,oz-11.2,0,0.14,1.0,0.14);
-    push(B.solid,BOX,0x7a6a52,ox+i,0.5,oz+11.2,0,0.14,1.0,0.14);
-    push(B.solid,BOX,0x7a6a52,ox-11.2,0.5,oz+i,0,0.14,1.0,0.14);
-    push(B.solid,BOX,0x7a6a52,ox+11.2,0.5,oz+i,0,0.14,1.0,0.14);
+    push(B.solid,BOX,0x7a6a52,ox+i,0.5,oz-9.7,0,0.14,1.0,0.14);
+    push(B.solid,BOX,0x7a6a52,ox+i,0.5,oz+9.7,0,0.14,1.0,0.14);
+    push(B.solid,BOX,0x7a6a52,ox-9.7,0.5,oz+i,0,0.14,1.0,0.14);
+    push(B.solid,BOX,0x7a6a52,ox+9.7,0.5,oz+i,0,0.14,1.0,0.14);
   }
-  push(B.solid,BOX,0x6a5a44,ox,0.8,oz-11.2,0,22,0.1,0.08);
-  push(B.solid,BOX,0x6a5a44,ox,0.8,oz+11.2,0,22,0.1,0.08);
-  const spots=[[-6,-6],[6,-6],[-6,6],[6,6],[0,-6.5],[0,6.5]];
+  push(B.solid,BOX,0x6a5a44,ox,0.8,oz-9.7,0,19.4,0.1,0.08);
+  push(B.solid,BOX,0x6a5a44,ox,0.8,oz+9.7,0,19.4,0.1,0.08);
+  const spots=[[-6,-6],[6,-6],[-6,6],[6,6],[0,-6],[0,6]];
   for(const [sx,sz] of spots){
     if(rng()<0.16) continue;
     const fl=rng()<0.45?2:1, h=fl===2?6.6:3.5;
@@ -678,35 +678,43 @@ function buildRes(B,ox,oz,rng){
     garland(B,ox+sx-w/2,h+0.35,oz+sz-d/2,ox+sx+w/2,h+0.35,oz+sz-d/2,0.1,0.6,rng,FEST);
     garland(B,ox+sx-w/2,h+0.35,oz+sz+d/2,ox+sx+w/2,h+0.35,oz+sz+d/2,0.1,0.6,rng,FEST);
     aabb(B,ox+sx,oz+sz,w/2+0.2,d/2+0.2);
-    // двор
-    if(rng()<0.5) firTree(B,ox+sx+rand2(rng,-3,3),oz+sz+rand2(rng,-3,3),rand2(rng,0.7,1.1),rng,rng()<0.7);
-    if(rng()<0.3) snowman(B,ox+sx+rand2(rng,-4,4),oz+sz+rand2(rng,-4,4),rng);
-    if(rng()<0.28) parkedCar(B,ox+sx+rand2(rng,-3,3),oz+sz+rand2(rng,-4,4),rng()<0.5?0:Math.PI/2,rng);
-    if(rng()<0.3) candyCane(B,ox+sx+rand2(rng,-4,4),oz+sz+rand2(rng,-4,4),rng);
+    // двор: аксессуары со стороны центра квартала, чтобы не задевать дом и забор
+    const fy=sz>=0?-1:1;
+    const py=oz+sz+fy*rand2(rng,d/2+1.6,d/2+2.8);
+    if(rng()<0.5) firTree(B,ox+sx+rand2(rng,-1.5,1.5),py,rand2(rng,0.7,1.1),rng,rng()<0.7);
+    if(rng()<0.3) snowman(B,ox+sx+rand2(rng,-2,2),py,rng);
+    if(rng()<0.28) parkedCar(B,ox+sx+rand2(rng,-1.5,1.5),py,rng()<0.5?0:Math.PI/2,rng);
+    if(rng()<0.3) candyCane(B,ox+sx+rand2(rng,-2,2),py,rng);
   }
-  lampPost(B,ox+rand2(rng,-8,8),oz+11.8,rng);
+  lampPost(B,ox+rand2(rng,-8,8),oz+13.5,rng);
 }
 function buildPark(B,ox,oz,rng){
   // дорожки крестом + круг
-  pushFlat(B.solid,0x9a98a8,ox,0.14,oz,23,3);
-  pushFlat(B.solid,0x9a98a8,ox,0.14,oz,3,23);
+  pushFlat(B.solid,0x9a98a8,ox,0.14,oz,20,3);
+  pushFlat(B.solid,0x9a98a8,ox,0.14,oz,3,20);
   pushFlat(B.solid,0xa8a4b4,ox,0.15,oz,7.5,7.5);
   for(let i=0;i<8;i++){
     const a=i/8*TAU;
     pushFlat(B.solid,0x9a98a8,ox+Math.cos(a)*5.5,0.14,oz+Math.sin(a)*5.5,1.6,1.6);
   }
+  const placed=[];
   const n=6+Math.floor(rng()*4);
   for(let i=0;i<n;i++){
-    const a=rng()*TAU, rr=4.5+rng()*5.5;
+    const a=rng()*TAU, rr=4+rng()*4;
     const tx=ox+Math.cos(a)*rr, tz=oz+Math.sin(a)*rr;
     if(Math.abs(tx-ox)<2.6&&Math.abs(tz-oz)>2.6) continue;
     if(Math.abs(tz-oz)<2.6&&Math.abs(tx-ox)>2.6) continue;
+    if(placed.some(p=>Math.hypot(p[0]-tx,p[1]-tz)<3.4)) continue;
+    placed.push([tx,tz]);
     if(rng()<0.55) firTree(B,tx,tz,rand2(rng,0.9,1.5),rng,rng()<0.5);
     else decidTree(B,tx,tz,rand2(rng,0.9,1.4),rng);
   }
   for(let i=0;i<3+Math.floor(rng()*3);i++){
-    const a=rng()*TAU, rr=3.5+rng()*3;
-    bench(B,ox+Math.cos(a)*rr,oz+Math.sin(a)*rr,Math.round(rng()*4)*Math.PI/2,rng);
+    const a=rng()*TAU, rr=3.5+rng()*2.5;
+    const bx=ox+Math.cos(a)*rr, bz=oz+Math.sin(a)*rr;
+    if(placed.some(p=>Math.hypot(p[0]-bx,p[1]-bz)<3)) continue;
+    bench(B,bx,bz,Math.round(rng()*4)*Math.PI/2,rng);
+    placed.push([bx,bz]);
   }
   for(let i=0;i<4;i++){
     const a=i/4*TAU+0.4;
@@ -732,31 +740,36 @@ function buildPark(B,ox,oz,rng){
   }
 }
 function buildBazaar(B,ox,oz,rng){
-  for(let gx=-7.5;gx<=7.5;gx+=7.5) for(let gz=-8;gz<=8;gz+=8){
-    if(rng()<0.85) tent(B,ox+gx+rand2(rng,-0.6,0.6),oz+gz+rand2(rng,-0.6,0.6),rng,rand2(rng,1.1,1.35),true);
+  const grid=[];
+  for(const gx of[-6.5,0,6.5]) for(const gz of[-7,0,7]){
+    const tx=ox+gx+rand2(rng,-0.4,0.4), tz=oz+gz+rand2(rng,-0.4,0.4);
+    if(rng()<0.85){ tent(B,tx,tz,rng,rand2(rng,1.1,1.35),true); grid.push([tx,tz]); }
   }
+  const free=(x,z,r)=>!grid.some(g=>Math.hypot(g[0]-x,g[1]-z)<r);
   // ряды огней над проходами
-  garland(B,ox-11,4.6,oz-4,ox+11,4.6,oz-4,0.6,0.7,rng,FEST);
-  garland(B,ox-11,4.6,oz+4,ox+11,4.6,oz+4,0.6,0.7,rng,FEST);
-  garland(B,ox-4,4.6,oz-11,ox-4,4.6,oz+11,0.6,0.7,rng,FEST);
-  garland(B,ox+4,4.6,oz-11,ox+4,4.6,oz+11,0.6,0.7,rng,FEST);
+  garland(B,ox-9.5,4.6,oz-3.5,ox+9.5,4.6,oz-3.5,0.6,0.7,rng,FEST);
+  garland(B,ox-9.5,4.6,oz+3.5,ox+9.5,4.6,oz+3.5,0.6,0.7,rng,FEST);
+  garland(B,ox-3.5,4.6,oz-9.5,ox-3.5,4.6,oz+9.5,0.6,0.7,rng,FEST);
+  garland(B,ox+3.5,4.6,oz-9.5,ox+3.5,4.6,oz+9.5,0.6,0.7,rng,FEST);
   for(let i=0;i<4;i++){
-    const cx2=ox+rand2(rng,-9,9), cz2=oz+rand2(rng,-9,9);
+    const cx2=ox+rand2(rng,-8.5,8.5), cz2=oz+rand2(rng,-8.5,8.5);
+    if(!free(cx2,cz2,4.2)) continue;
     push(B.solid,BOX,0x8a6a44,cx2,0.35,cz2,0,1.1,0.7,1.1);
     push(B.solid,BOX,0x9a7a54,cx2,0.9,cz2,0,0.9,0.35,0.9);
   }
-  if(rng()<0.6) firTree(B,ox+rand2(rng,-9,9),oz+rand2(rng,-9,9),1.2,rng,true);
-  lampPost(B,ox-11.5,oz-11.5,rng);
-  lampPost(B,ox+11.5,oz+11.5,rng);
-  // гирлянда по периметру базара между фонарями
-  garland(B,ox-11.5,3.6,oz-11.5,ox+11.5,3.6,oz-11.5,0.8,0.7,rng,FEST);
-  garland(B,ox-11.5,3.6,oz+11.5,ox+11.5,3.6,oz+11.5,0.8,0.7,rng,FEST);
-  garland(B,ox-11.5,3.6,oz-11.5,ox-11.5,3.6,oz+11.5,0.8,0.7,rng,FEST);
-  garland(B,ox+11.5,3.6,oz-11.5,ox+11.5,3.6,oz+11.5,0.8,0.7,rng,FEST);
+  if(rng()<0.6){
+    const fx=ox+rand2(rng,-8.5,8.5), fz=oz+rand2(rng,-8.5,8.5);
+    if(free(fx,fz,4.6)) firTree(B,fx,fz,1.2,rng,true);
+  }
+  // гирлянда по периметру базара между угловыми столбами
+  garland(B,ox-13.5,3.6,oz-13.5,ox+13.5,3.6,oz-13.5,0.8,0.7,rng,FEST);
+  garland(B,ox-13.5,3.6,oz+13.5,ox+13.5,3.6,oz+13.5,0.8,0.7,rng,FEST);
+  garland(B,ox-13.5,3.6,oz-13.5,ox-13.5,3.6,oz+13.5,0.8,0.7,rng,FEST);
+  garland(B,ox+13.5,3.6,oz-13.5,ox+13.5,3.6,oz+13.5,0.8,0.7,rng,FEST);
 }
 function buildPlaza(B,ox,oz,rng){
-  for(let gx=-2;gx<=2;gx++)for(let gz=-2;gz<=2;gz++){
-    pushFlat(B.solid,(gx+gz)%2?0x84869a:0x74768c,ox+gx*4.6,0.14,oz+gz*4.6,4.6,4.6);
+  for(let gx=0;gx<4;gx++)for(let gz=0;gz<4;gz++){
+    pushFlat(B.solid,(gx+gz)%2?0x84869a:0x74768c,ox-6.9+gx*4.6,0.14,oz-6.9+gz*4.6,4.6,4.6);
   }
   if(rng()<0.55) monument(B,ox,oz,rng); else fountain(B,ox,oz,rng);
   for(const [qx,qz] of[[-8,-8],[8,-8],[-8,8],[8,8]]){
@@ -769,9 +782,9 @@ function buildPlaza(B,ox,oz,rng){
 }
 // ГРАНД-ПЛОЩАДЬ: монументальное здание, сцена, огромная ёлка, палаточный базар
 function buildGrand(B,ox,oz,ix,iz,rng){
-  for(let gx=-2;gx<=2;gx++)for(let gz=-2;gz<=2;gz++){
-    pushFlat(B.solid,(gx+gz)%2?0x8a8ca0:0x76788e,ox+gx*4.6,0.14,oz+gz*4.6,4.6,4.6);
-    if(rng()<0.3) pushFlat(B.solid,0xe2e8f6,ox+gx*4.6+rand2(rng,-1.5,1.5),0.16,oz+gz*4.6+rand2(rng,-1.5,1.5),rand2(rng,1,3),rand2(rng,1,3));
+  for(let gx=0;gx<4;gx++)for(let gz=0;gz<4;gz++){
+    pushFlat(B.solid,(gx+gz)%2?0x8a8ca0:0x76788e,ox-6.9+gx*4.6,0.14,oz-6.9+gz*4.6,4.6,4.6);
+    if(rng()<0.3) pushFlat(B.solid,0xe2e8f6,ox-6.9+gx*4.6+rand2(rng,-1.5,1.5),0.16,oz-6.9+gz*4.6+rand2(rng,-1.5,1.5),rand2(rng,1,3),rand2(rng,1,3));
   }
   const qx=ix&1, qz=iz&1;
   if(qx===1&&qz===1){
@@ -812,12 +825,13 @@ function buildGrand(B,ox,oz,ix,iz,rng){
     gazebo(B,ox,oz,rng);
   }
   // палаточные ряды по свободным местам
-  const spots=[[7.5,0],[-7.5,7.5],[0,7.5],[0,-7.5],[-7.5,0],[7.5,7.5],[7.5,-7.5],[-7.5,-7.5]];
+  const spots=[[6.5,0],[-6.5,6.5],[0,6.5],[0,-6.5],[-6.5,0],[6.5,6.5],[6.5,-6.5],[-6.5,-6.5]];
   let placed=0;
+  const treeQ=(ix&1)===1&&(iz&1)===1;
   for(const [sx,sz] of spots){
-    if(placed>=5) break;
+    if(placed>=5||treeQ) break;
     if(rng()<0.75){
-      tent(B,ox+sx,oz+sz,rng,rand2(rng,1.2,1.45),true);
+      tent(B,ox+sx,oz+sz,rng,rand2(rng,1.2,1.35),true);
       placed++;
     }
   }
@@ -834,8 +848,8 @@ function buildGrand(B,ox,oz,ix,iz,rng){
 }
 // БОЛЬШОЙ ПАРК (2x2 квартала)
 function buildBigPark(B,ox,oz,ix,iz,rng){
-  pushFlat(B.solid,0x9a98a8,ox,0.14,oz,23,3);
-  pushFlat(B.solid,0x9a98a8,ox,0.14,oz,3,23);
+  pushFlat(B.solid,0x9a98a8,ox,0.14,oz,20,3);
+  pushFlat(B.solid,0x9a98a8,ox,0.14,oz,3,20);
   const qx=ix&1, qz=iz&1;
   if(qx===1&&qz===1) gazebo(B,ox,oz,rng);
   else if(qx===0&&qz===0) monument(B,ox,oz,rng);
@@ -847,20 +861,32 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
       push(B.solid,SPH,0x8a8a96,ox+3+Math.cos(a)*4.8,0.3,oz+2+Math.sin(a)*3.6,0,0.4,0.3,0.4);
     }
   } else {
-    for(let i=0;i<3;i++) tent(B,ox-5+i*5,oz-4,rng,1.15,true);
+    for(let i=0;i<3;i++) tent(B,ox-3.5+i*3.5,oz-4,rng,1.15,true);
     garland(B,ox-8,4.4,oz+2,ox+8,4.4,oz+2,0.7,0.7,rng,FEST);
   }
+  const tentSpots=[-3.5,0,3.5];
+  const placed=[];
   const n=8+Math.floor(rng()*4);
   for(let i=0;i<n;i++){
-    const a=rng()*TAU, rr=4.5+rng()*6.5;
+    const a=rng()*TAU, rr=3+rng()*4.5;
     const tx=ox+Math.cos(a)*rr, tz=oz+Math.sin(a)*rr;
     if(qx===1&&qz===0&&Math.hypot(tx-ox-3,tz-oz-2)<6) continue;
+    if((qx===1&&qz===1)||(qx===0&&qz===0)){
+      if(Math.hypot(tx-ox,tz-oz)<5.5) continue;
+    } else if(qx===0&&qz===1){
+      if(tentSpots.some(t=>Math.hypot(tx-(ox+t),tz-(oz-4))<4.2)) continue;
+    }
+    if(placed.some(p=>Math.hypot(p[0]-tx,p[1]-tz)<3.4)) continue;
+    placed.push([tx,tz]);
     if(rng()<0.5) firTree(B,tx,tz,rand2(rng,1.0,1.6),rng,rng()<0.6);
     else decidTree(B,tx,tz,rand2(rng,1.0,1.5),rng);
   }
   for(let i=0;i<4;i++){
-    const a=rng()*TAU, rr=3.5+rng()*4;
-    bench(B,ox+Math.cos(a)*rr,oz+Math.sin(a)*rr,Math.round(rng()*4)*Math.PI/2,rng);
+    const a=rng()*TAU, rr=3.5+rng()*3;
+    const bx=ox+Math.cos(a)*rr, bz=oz+Math.sin(a)*rr;
+    if(placed.some(p=>Math.hypot(p[0]-bx,p[1]-bz)<3)) continue;
+    bench(B,bx,bz,Math.round(rng()*4)*Math.PI/2,rng);
+    placed.push([bx,bz]);
   }
   for(let i=0;i<3;i++){
     const a1=rng()*TAU,a2=rng()*TAU,r1=5+rng()*5,r2=5+rng()*5;
@@ -880,62 +906,70 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   const GROUND={city:0x3c3c48,res:0xd6e0f0,park:0xd6e0f0,bigpark:0xd6e0f0,bazaar:0x63584a,plaza:0x7e8094,grand:0x7e8094}[type]||0x3c3c48;
   pushFlat(B.solid,GROUND,ox,0.12,oz,CORE,CORE);
   for(let i=0;i<5;i++)
-    pushFlat(B.solid,0xe6edfa,ox+rand2(rng,-9,9),0.13,oz+rand2(rng,-9,9),rand2(rng,1,4),rand2(rng,1,4));
+    pushFlat(B.solid,0xe6edfa,ox+rand2(rng,-8,8),0.13,oz+rand2(rng,-8,8),rand2(rng,1,4),rand2(rng,1,4));
   const swCol=pick([0x8f93a2,0xa09888,0x969aa8],rng);
-  pushFlat(B.solid,swCol,ox,0.19,oz-13.25,CORE,SW_W);
-  pushFlat(B.solid,swCol,ox,0.19,oz+13.25,CORE,SW_W);
-  pushFlat(B.solid,swCol,ox-13.25,0.19,oz,SW_W,CORE-2*SW_W);
-  pushFlat(B.solid,swCol,ox+13.25,0.19,oz,SW_W,CORE-2*SW_W);
+  pushFlat(B.solid,swCol,ox,0.19,oz-SW_MID,CORE,SW_W);
+  pushFlat(B.solid,swCol,ox,0.19,oz+SW_MID,CORE,SW_W);
+  pushFlat(B.solid,swCol,ox-SW_MID,0.19,oz,SW_W,CORE+2*SW_W);
+  pushFlat(B.solid,swCol,ox+SW_MID,0.19,oz,SW_W,CORE+2*SW_W);
   for(let i=0;i<4;i++){
-    pushFlat(B.solid,0xe6edfa,ox+rand2(rng,-10,10),0.20,oz+(rng()<0.5?-13.25:13.25),rand2(rng,2,5),2.4);
-    pushFlat(B.solid,0xe6edfa,ox+(rng()<0.5?-13.25:13.25),0.20,oz+rand2(rng,-10,10),2.4,rand2(rng,2,5));
+    pushFlat(B.solid,0xe6edfa,ox+rand2(rng,-9,9),0.21,oz+(rng()<0.5?-SW_MID:SW_MID),rand2(rng,2,5),2.2);
+    pushFlat(B.solid,0xe6edfa,ox+(rng()<0.5?-SW_MID:SW_MID),0.21,oz+rand2(rng,-9,9),2.2,rand2(rng,2,5));
   }
-  const pedW=isPedX(ix,iz), pedS=isPedZ(iz,ix);
-  // ── западная полоса (roadX(ix)) ──
-  if(pedW){
-    pushFlat(B.solid,0x82849a,ox+18.5,0.10,oz,7,30);
-    for(let gz=-13.5;gz<=13.5;gz+=4.5)for(let gx=0;gx<2;gx++)
-      pushFlat(B.solid,(gx+Math.round(gz/4.5))%2?0x8a8ca0:0x7a7c92,ox+16.75+gx*3.5,0.12,oz+gz,3.5,4.5);
-    for(const pz2 of[-7,7]){
-      push(B.solid,BOX,0x6a5a44,ox+18.5,0.35,oz+pz2,0,1.4,0.7,1.4);
-      firTree(B,ox+18.5,oz+pz2,0.7,rng,true);
-      aabb(B,ox+18.5,oz+pz2,0.75,0.75);
+  const curbCol=0xdde6f4;
+  pushFlat(B.solid,curbCol,ox,0.185,oz-CURB_MID,CORE+2*SW_W,CURB_W);
+  pushFlat(B.solid,curbCol,ox,0.185,oz+CURB_MID,CORE+2*SW_W,CURB_W);
+  pushFlat(B.solid,curbCol,ox-CURB_MID,0.19,oz,CURB_W,CORE+2*SW_W);
+  pushFlat(B.solid,curbCol,ox+CURB_MID,0.19,oz,CURB_W,CORE+2*SW_W);
+  for(const sx of[-1,1])for(const sz of[-1,1])
+    pushFlat(B.solid,curbCol,ox+sx*CURB_MID,0.19,oz+sz*CURB_MID,CURB_W,CURB_W);
+  const pedXp=isPedX(ix,iz), pedXm=isPedX(ix-1,iz);
+  const pedZp=isPedZ(iz,ix), pedZm=isPedZ(iz-1,ix);
+  for(const [dx,dz] of[[1,0],[-1,0],[0,1],[0,-1]]){
+    const rx=ox+dx*18, rz=oz+dz*18;
+    const horiz=dx!==0;
+    const ped=horiz?(dx>0?pedXp:pedXm):(dz>0?pedZp:pedZm);
+    if(ped){
+      pushFlat(B.solid,0x82849a,rx,0.10,rz,horiz?8:30,horiz?30:8);
+      for(let gx=0;gx<2;gx++)for(let gz=0;gz<6;gz++){
+        const tx=horiz?rx-2+gx*4:rx-11.25+gz*4.5;
+        const tz=horiz?rz-11.25+gz*4.5:rz-2+gx*4;
+        pushFlat(B.solid,(gx+gz)%2?0x8a8ca0:0x7a7c92,tx,0.12,tz,horiz?4:4.5,horiz?4.5:4);
+      }
+      for(const p2 of(horiz?[[0,-7],[0,7]]:[[-7,0],[7,0]])){
+        push(B.solid,BOX,0x6a5a44,rx+p2[0],0.35,rz+p2[1],0,1.4,0.7,1.4);
+        firTree(B,rx+p2[0],rz+p2[1],0.7,rng,true);
+        aabb(B,rx+p2[0],rz+p2[1],0.75,0.75);
+      }
+      if(horiz) bench(B,rx+dx*3,rz+rand2(rng,-6,6),Math.PI/2,rng);
+      else bench(B,rx+rand2(rng,-6,6),rz+dz*3,0,rng);
+    } else {
+      pushFlat(B.solid,horiz?ASPH:ASPH2,rx,0.06,rz,horiz?8:30,horiz?30:8);
+      if(dx>0||dz>0){
+        for(let d=-12;d<=12;d+=4){
+          if(horiz) pushFlat(B.solid,0xcac2a0,rx+4,0.08,rz+d,0.25,2.2);
+          else pushFlat(B.solid,rx+d,0.08,rz+4,2.2,0.25);
+        }
+      }
+      for(const e of[-SW_MID,SW_MID])
+        for(let k=0;k<9;k++){
+          const off=14.9+k*1.8;
+          if(horiz) pushFlat(B.solid,0xc8ccd6,ox+dx*off,0.08,rz+e,0.95,2.8);
+          else pushFlat(B.solid,rx+e,0.08,oz+dz*off,2.8,0.95);
+        }
+      for(let i=0;i<4;i++)
+        pushFlat(B.solid,0xb6c0d8,rx+rand2(rng,-3.5,3.5),0.075,rz+rand2(rng,-12,12),
+          horiz?rand2(rng,1.5,3.5):rand2(rng,1.5,4.5),horiz?rand2(rng,1.5,4.5):rand2(rng,1.5,3.5));
+      if(rng()<0.55)
+        pushFlat(B.solid,0x8aa0c0,rx+rand2(rng,-3,3),0.075,rz+rand2(rng,-11,11),rand2(rng,2,3.5),rand2(rng,2,3.5));
     }
-    bench(B,ox+16.9,oz+rand2(rng,-8,8),Math.PI/2,rng);
-  } else {
-    pushFlat(B.solid,ASPH,ox+18.5,0.06,oz,7,30);
-    for(let dz=-12;dz<=12;dz+=4) pushFlat(B.solid,0xcac2a0,ox+21.85,0.08,oz+dz,0.25,2.2);
-    for(const zs of[-13,13])
-      for(let k=0;k<5;k++) pushFlat(B.solid,0xc8ccd6,ox+15.7+k*1.45,0.08,oz+zs,0.8,2.8);
-    for(let i=0;i<4;i++)
-      pushFlat(B.solid,0xb6c0d8,ox+18.5+rand2(rng,-2.5,2.5),0.075,oz+rand2(rng,-13,13),rand2(rng,1.5,4),rand2(rng,1.5,5));
-    if(rng()<0.55)
-      pushFlat(B.solid,0x8aa0c0,ox+18.5+rand2(rng,-2,2),0.075,oz+rand2(rng,-12,12),rand2(rng,2,4),rand2(rng,2,4));
   }
-  // ── южная полоса (roadZ(iz)) ──
-  if(pedS){
-    pushFlat(B.solid,0x82849a,ox,0.10,oz+18.5,30,7);
-    for(let gx=-13.5;gx<=13.5;gx+=4.5)for(let gz=0;gz<2;gz++)
-      pushFlat(B.solid,(gz+Math.round(gx/4.5))%2?0x8a8ca0:0x7a7c92,ox+gx,0.12,oz+16.75+gz*3.5,4.5,3.5);
-    for(const px2 of[-7,7]){
-      push(B.solid,BOX,0x6a5a44,ox+px2,0.35,oz+18.5,0,1.4,0.7,1.4);
-      firTree(B,ox+px2,oz+18.5,0.7,rng,true);
-      aabb(B,ox+px2,oz+18.5,0.75,0.75);
-    }
-  } else {
-    pushFlat(B.solid,ASPH2,ox,0.06,oz+18.5,30,7);
-    for(let dx=-12;dx<=12;dx+=4) pushFlat(B.solid,0xcac2a0,ox+dx,0.08,oz+21.85,2.2,0.25);
-    for(const xs of[-13,13])
-      for(let k=0;k<5;k++) pushFlat(B.solid,0xc8ccd6,ox+xs,0.08,oz+15.7+k*1.45,2.8,0.8);
-    for(let i=0;i<4;i++)
-      pushFlat(B.solid,0xb6c0d8,ox+rand2(rng,-13,13),0.075,oz+18.5+rand2(rng,-2.5,2.5),rand2(rng,1.5,5),rand2(rng,1.5,4));
-    if(rng()<0.55)
-      pushFlat(B.solid,0x8aa0c0,ox+rand2(rng,-12,12),0.075,oz+18.5+rand2(rng,-2,2),rand2(rng,2,4),rand2(rng,2,4));
+  for(const sx of[-1,1])for(const sz of[-1,1]){
+    const cx=ox+sx*18, cz=oz+sz*18;
+    const px=sx>0?pedXp:pedXm, pz=sz>0?pedZp:pedZm;
+    if(px&&pz) pushFlat(B.solid,0x82849a,cx,0.10,cz,8,8);
+    else pushFlat(B.solid,ASPH,cx,0.06,cz,8,8);
   }
-  // ── угол перекрёстка ──
-  if(pedW&&pedS) pushFlat(B.solid,0x82849a,ox+18.5,0.10,oz+18.5,7,7);
-  else pushFlat(B.solid,ASPH,ox+18.5,0.06,oz+18.5,7,7);
-  // ── фонари по углам квартала и гирлянды через улицы ──
   lampPost(B,ox-13.5,oz-13.5,rng); lampPost(B,ox+13.5,oz-13.5,rng);
   lampPost(B,ox-13.5,oz+13.5,rng); lampPost(B,ox+13.5,oz+13.5,rng);
   garland(B,ox+13.5,5.0,oz+13.5,ox+30.5,5.0,oz+13.5,0.9,0.9,rng,FEST);
@@ -1017,8 +1051,8 @@ function nearbyAnchors(px,pz){
 
 // ═══════════════════ LINE WALKER (тротуарная сеть) ═══════════════════
 function nextSVal(v,dir){
-  const k=Math.floor((v-13.25)/44);
-  const cands=[44*(k-1)+13.25,44*(k-1)+30.75,44*k+13.25,44*k+30.75,44*(k+1)+13.25,44*(k+1)+30.75,44*(k+2)+13.25,44*(k+2)+30.75];
+  const k=Math.floor((v-11.5)/44);
+  const cands=[44*(k-1)+11.5,44*(k-1)+32.5,44*k+11.5,44*k+32.5,44*(k+1)+11.5,44*(k+1)+32.5,44*(k+2)+11.5,44*(k+2)+32.5];
   let best=null;
   for(const c of cands){
     if(dir>0?c>v+0.6:c<v-0.6){
@@ -1028,8 +1062,8 @@ function nextSVal(v,dir){
   return best;
 }
 function snapS(v){
-  const k=Math.round((v-13.25)/44);
-  const a=44*k+13.25,b=44*k+30.75;
+  const k=Math.round((v-11.5)/44);
+  const a=44*k+11.5,b=44*k+32.5;
   return Math.abs(v-a)<Math.abs(v-b)?a:b;
 }
 
@@ -1239,7 +1273,7 @@ function respawnCar(c,near){
   c.axis=rng()<0.5?'x':'z';
   c.k=Math.round(((c.axis==='x'?player.x:player.z)-22)/CELL)+Math.floor(rand(-3,4));
   c.dir=rng()<0.5?1:-1;
-  c.lane=c.dir>0?-2.8:2.8;
+  c.lane=c.dir>0?-3.6:3.6;
   const along=player[c.axis==='x'?'z':'x']+pick([-1,1],rng)*rand(50,95);
   c.pos=along;
   c.speed=rand2(rng,3.5,6);
@@ -1359,8 +1393,8 @@ function updateDynLights(dt){
 
 // ═══════════════════ PLAYER / AUTO WALK ═══════════════════
 const EYE=1.68;
-const player={x:13.25,z:2,yaw:Math.PI,pitch:0,bob:0};
-const autoWalk={axis:'z',line:13.25,pos:2,dir:1,node:nextSVal(2,1)};
+const player={x:11.5,z:2,yaw:Math.PI,pitch:0,bob:0};
+const autoWalk={axis:'z',line:11.5,pos:2,dir:1,node:nextSVal(2,1)};
 let autoMode=true, lastActivity=performance.now();
 function lerpAngle(a,b,t){let d=b-a;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;return a+d*clamp(t,0,1);}
 function setAuto(on){
