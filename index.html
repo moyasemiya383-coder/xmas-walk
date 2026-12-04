@@ -85,13 +85,15 @@ const rng2 = (x,y,s) => mulberry32(hash2i(x,y,s));
 
 // Безопасное слияние геометрий (работает и без индексов, и без uv)
 function mergeGeos(geos){
-  const pos=[],nrm=[],uvs=[],idx=[]; let off=0;
+  const pos=[],nrm=[],uvs=[],col=[],idx=[]; let off=0;
   for (const g of geos){
     const p=g.attributes.position.array, n=g.attributes.normal.array;
     const u=g.attributes.uv ? g.attributes.uv.array : new Float32Array(p.length/3*2);
+    const c=g.attributes.color ? g.attributes.color.array : new Float32Array(p.length).fill(1);
     for (let k=0;k<p.length;k++) pos.push(p[k]);
     for (let k=0;k<n.length;k++) nrm.push(n[k]);
     for (let k=0;k<u.length;k++) uvs.push(u[k]);
+    for (let k=0;k<c.length;k++) col.push(c[k]);
     const vc=p.length/3;
     if (g.index){ const i=g.index.array; for (let k=0;k<i.length;k++) idx.push(i[k]+off); }
     else { for (let k=0;k<vc;k++) idx.push(k+off); }
@@ -102,6 +104,7 @@ function mergeGeos(geos){
   m.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   m.setAttribute('normal',new THREE.Float32BufferAttribute(nrm,3));
   m.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+  m.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
   m.setIndex(idx);
   return m;
 }
@@ -119,7 +122,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.3));
 renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure=1.65;
+renderer.toneMappingExposure=1.5;
 host.appendChild(renderer.domElement);
 
 const FOG_COLOR=0x39456e, FOG_DENSITY=0.020;
@@ -131,11 +134,11 @@ const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,0.25,260);
 camera.rotation.order='YXZ';
 addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
 
-scene.add(new THREE.HemisphereLight(0xa8bce8,0x3a2a54,1.9));
+scene.add(new THREE.HemisphereLight(0xa8bce8,0x3a2a54,1.55));
 const moonLight=new THREE.DirectionalLight(0xb8c6f4,0.8);
 moonLight.position.set(-60,90,40);
 scene.add(moonLight);
-scene.add(new THREE.AmbientLight(0x5e4c78,1.5));
+scene.add(new THREE.AmbientLight(0x5e4c78,1.2));
 
 // ═══════════════════ GLOW SHADER (огни сквозь туман) ═══════════════════
 const GLOW_VERT=`
@@ -718,10 +721,14 @@ function buildPark(B,ox,oz,rng){
   else if(c<0.5) gazebo(B,ox,oz,rng);
   else if(c<0.72){ firTree(B,ox,oz,1.9,rng,true); }
   else fountain(B,ox,oz,rng);
-  // гирлянды между деревьями
+  // гирлянды между деревьями + лучи от центра к фонарям
   for(let i=0;i<3;i++){
     const a1=rng()*TAU,a2=rng()*TAU,r1=5+rng()*4,r2=5+rng()*4;
     garland(B,ox+Math.cos(a1)*r1,3.2,oz+Math.sin(a1)*r1,ox+Math.cos(a2)*r2,3.2,oz+Math.sin(a2)*r2,1.0,0.8,rng,FEST);
+  }
+  for(let i=0;i<4;i++){
+    const a=i/4*TAU+0.4;
+    garland(B,ox,4.0,oz,ox+Math.cos(a)*3.4,2.95,oz+Math.sin(a)*3.4,0.4,0.5,rng,FEST);
   }
 }
 function buildBazaar(B,ox,oz,rng){
@@ -741,6 +748,11 @@ function buildBazaar(B,ox,oz,rng){
   if(rng()<0.6) firTree(B,ox+rand2(rng,-9,9),oz+rand2(rng,-9,9),1.2,rng,true);
   lampPost(B,ox-11.5,oz-11.5,rng);
   lampPost(B,ox+11.5,oz+11.5,rng);
+  // гирлянда по периметру базара между фонарями
+  garland(B,ox-11.5,3.6,oz-11.5,ox+11.5,3.6,oz-11.5,0.8,0.7,rng,FEST);
+  garland(B,ox-11.5,3.6,oz+11.5,ox+11.5,3.6,oz+11.5,0.8,0.7,rng,FEST);
+  garland(B,ox-11.5,3.6,oz-11.5,ox-11.5,3.6,oz+11.5,0.8,0.7,rng,FEST);
+  garland(B,ox+11.5,3.6,oz-11.5,ox+11.5,3.6,oz+11.5,0.8,0.7,rng,FEST);
 }
 function buildPlaza(B,ox,oz,rng){
   for(let gx=-2;gx<=2;gx++)for(let gz=-2;gz<=2;gz++){
