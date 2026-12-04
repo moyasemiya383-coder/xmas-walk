@@ -999,9 +999,14 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
       pushFlat(B.solid,horiz?ASPH:ASPH2,rx,0.06,rz,horiz?8:30,horiz?30:8);
       if(dx>0||dz>0){
         for(let d=-12;d<=12;d+=4){
+          if(d>-2.5&&d<2.5) continue;
           if(horiz) pushFlat(B.solid,0xcac2a0,rx+4,0.08,rz+d,0.25,2.2);
           else pushFlat(B.solid,rx+d,0.08,rz+4,2.2,0.25);
         }
+      }
+      for(let k=0;k<7;k++){
+        if(horiz) pushFlat(B.solid,0xcfd4e2,ox+dx*(15.3+k*1.15),0.09,oz,0.55,3.4);
+        else pushFlat(B.solid,0xcfd4e2,ox,0.09,oz+dz*(15.3+k*1.15),3.4,0.55);
       }
       for(const s2 of[-1,1])for(let i2=0;i2<3;i2++){
         const L=rand2(rng,6,13),o2=rand2(rng,-12,12),w2=rand2(rng,1.3,2.0);
@@ -1020,10 +1025,6 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     const px=sx>0?pedXp:pedXm, pz=sz>0?pedZp:pedZm;
     if(px&&pz){ pushFlat(B.solid,0x82849a,cx,0.10,cz,8,8); continue; }
     pushFlat(B.solid,ASPH,cx,0.06,cz,8,8);
-    if(!pz)for(let k=0;k<6;k++)
-      pushFlat(B.solid,0xcfd4e2,ox+sx*(15.3+k*1.15),0.09,oz+sz*16.9,0.55,3.4);
-    if(!px)for(let k=0;k<6;k++)
-      pushFlat(B.solid,0xcfd4e2,ox+sx*16.9,0.09,oz+sz*(15.3+k*1.15),3.4,0.55);
     pushFlat(B.solid,0xdde6f4,cx-sx*3.0,0.075,cz,1.7,8);
     pushFlat(B.solid,0xdde6f4,cx,0.075,cz-sz*3.0,8,1.7);
   }
