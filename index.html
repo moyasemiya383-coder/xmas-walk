@@ -1485,7 +1485,8 @@ function updateDynLights(dt){
 const EYE=1.68;
 const player={x:11.5,z:2,yaw:Math.PI,pitch:0,bob:0};
 const autoWalk={axis:'z',line:11.5,pos:2,dir:1,node:nextSVal(2,1)};
-const autoLook={off:0,timer:0};
+const autoLook={mode:'fwd',hold:0,tx:0,tz:0,lastKey:''};
+const isPOI=t=>t==='park'||t==='bigpark'||t==='bazaar'||t==='grand'||t==='plaza';
 let autoMode=true, lastActivity=performance.now();
 function lerpAngle(a,b,t){let d=b-a;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;return a+d*clamp(t,0,1);}
 function setAuto(on){
@@ -1501,6 +1502,7 @@ function setAuto(on){
     if(Math.abs(fx)>Math.abs(fz)){autoWalk.axis='x';autoWalk.line=snapS(player.z);autoWalk.pos=player.x;autoWalk.dir=fx>=0?1:-1;}
     else{autoWalk.axis='z';autoWalk.line=snapS(player.x);autoWalk.pos=player.z;autoWalk.dir=fz>=0?1:-1;}
     autoWalk.node=nextSVal(autoWalk.pos,autoWalk.dir)??autoWalk.pos+autoWalk.dir*20;
+    autoLook.mode='fwd';
   }
 }
 function updateAutoWalk(dt){
@@ -1513,7 +1515,7 @@ function updateAutoWalk(dt){
       autoWalk.pos=tmp+rand(-0.8,0.8);
       autoWalk.axis=autoWalk.axis==='z'?'x':'z';
       autoWalk.dir=Math.random()<0.5?1:-1;
-      autoLook.timer=0;
+      autoLook.mode='fwd';
     }
     autoWalk.node=nextSVal(autoWalk.pos,autoWalk.dir)??autoWalk.pos+autoWalk.dir*20;
   }
@@ -1521,22 +1523,30 @@ function updateAutoWalk(dt){
   if(autoWalk.axis==='z'){player.x=autoWalk.line+w;player.z=autoWalk.pos;}
   else{player.x=autoWalk.pos;player.z=autoWalk.line+w;}
   const ty=autoWalk.axis==='z'?(autoWalk.dir>0?Math.PI:0):(autoWalk.dir>0?-Math.PI/2:Math.PI/2);
-  autoLook.timer-=dt;
-  if(autoLook.timer<=0){
-    autoLook.timer=rand(3.5,6.5);
-    const m=((autoWalk.line%44)+44)%44;
-    const rs=m<22?1:-1;
-    const F=autoWalk.axis==='z'?[0,autoWalk.dir]:[autoWalk.dir,0];
-    const R=autoWalk.axis==='z'?[rs,0]:[0,rs];
-    const opts=[[F,3],[R,2.5],[[F[0]+R[0],F[1]+R[1]],2],[[-F[0],-F[1]],1.5],[[-F[0]+R[0],-F[1]+R[1]],1.5]];
-    let tot=0;for(const o of opts)tot+=o[1];
-    let r=Math.random()*tot,sel=opts[0][0];
-    for(const o of opts){r-=o[1];if(r<=0){sel=o[0];break;}}
-    let off=Math.atan2(-sel[0],-sel[1])-ty;
-    while(off>Math.PI)off-=TAU;while(off<-Math.PI)off+=TAU;
-    autoLook.off=off;
+  const m=((autoWalk.line%44)+44)%44;
+  const along=autoWalk.axis==='z'?player.z:player.x;
+  const ac=44*Math.round(along/44);
+  const lc=Math.round((autoWalk.line+(m<22?-11.5:11.5))/44);
+  const lx=Math.round((autoWalk.line+(m<22?32.5:-32.5))/44);
+  const acI=Math.round(ac/44);
+  const ix1=autoWalk.axis==='z'?lc:acI, iz1=autoWalk.axis==='z'?acI:lc;
+  const ix2=autoWalk.axis==='z'?lx:acI, iz2=autoWalk.axis==='z'?acI:lx;
+  const inFace=Math.abs(along-ac)<13;
+  const key1=ix1+','+iz1, key2=ix2+','+iz2;
+  if(autoLook.mode==='poi'){
+    autoLook.hold-=dt;
+    if(autoLook.hold<=0||!inFace)autoLook.mode='fwd';
   }
-  player.yaw=lerpAngle(player.yaw,ty+autoLook.off,dt*1.6);
+  if(autoLook.mode==='fwd'&&inFace){
+    if(isPOI(cellType(ix1,iz1))&&key1!==autoLook.lastKey){autoLook.mode='poi';autoLook.hold=3.5;autoLook.tx=ix1;autoLook.tz=iz1;autoLook.lastKey=key1;}
+    else if(isPOI(cellType(ix2,iz2))&&key2!==autoLook.lastKey){autoLook.mode='poi';autoLook.hold=3.5;autoLook.tx=ix2;autoLook.tz=iz2;autoLook.lastKey=key2;}
+  }
+  let lookYaw=ty;
+  if(autoLook.mode==='poi'){
+    const dx2=autoLook.tx*44-player.x,dz2=autoLook.tz*44-player.z;
+    lookYaw=Math.atan2(-dx2,-dz2);
+  }
+  player.yaw=lerpAngle(player.yaw,lookYaw,dt*1.8);
   player.pitch=lerp(player.pitch,Math.sin(performance.now()*0.0004)*0.04,dt*0.5);
   player.bob+=dt*6;
 }
@@ -1612,6 +1622,7 @@ addEventListener('pointermove',e=>{
     player.pitch=clamp(player.pitch-(e.clientY-lookLast[1])*0.005,-1.2,1.2);
     lookLast=[e.clientX,e.clientY];
     activity();
+    if(autoMode)setAuto(false);
   }
 });
 function releasePointer(e){
@@ -1752,6 +1763,7 @@ function loop(now){
     player.yaw-=glx*dt*2.4;
     player.pitch=clamp(player.pitch-glz*dt*1.6,-1.2,1.2);
     activity();
+    if(autoMode)setAuto(false);
   }
   if(!autoMode&&now-lastActivity>CFG.idle*1000)setAuto(true);
   if(autoMode)updateAutoWalk(dt);
