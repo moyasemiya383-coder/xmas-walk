@@ -347,14 +347,14 @@ function bench(B,x,z,ry,rng){
   push(B.solid,BOX,0x6a4a30,x,0.45,z,ry,1.8,0.08,0.5);
   push(B.solid,BOX,0x6a4a30,x-0.22*Math.sin(ry),0.75,z-0.22*Math.cos(ry),ry,1.8,0.55,0.07);
   push(B.solid,BOX,SNOW_TOP,x,0.52,z,ry,1.8,0.06,0.5);
-  push(B.solid,BOX,0x3a3a44,x-0.8,0.25,z,ry,0.08,0.5,0.5);
-  push(B.solid,BOX,0x3a3a44,x+0.8,0.25,z,ry,0.08,0.5,0.5);
+  push(B.solid,BOX,0x3a3a44,x-0.8*Math.cos(ry),0.25,z+0.8*Math.sin(ry),ry,0.08,0.5,0.5);
+  push(B.solid,BOX,0x3a3a44,x+0.8*Math.cos(ry),0.25,z-0.8*Math.sin(ry),ry,0.08,0.5,0.5);
 }
 function snowman(B,x,z,rng){
   push(B.solid,SPH,0xf0f4ff,x,0.45,z,0,0.45,0.45,0.45);
   push(B.solid,SPH,0xf0f4ff,x,1.05,z,0,0.32,0.32,0.32);
   push(B.solid,SPH,0xf0f4ff,x,1.5,z,0,0.22,0.22,0.22);
-  push(B.solid,CONE6,0xe07830,x,1.5,z+0.22,Math.PI/2,0.06,0.28,0.06);
+  pushE(B.solid,CONE6,0xe07830,x,1.5,z+0.08,Math.PI/2,0,0,0.06,0.28,0.06);
   push(B.solid,CYL5,0x2a2a34,x,1.75,z,0,0.24,0.1,0.24);
   push(B.solid,CYL5,0x2a2a34,x,1.95,z,0,0.16,0.24,0.16);
   pt(B,x,1.52,z+0.2,0x222222,0.1); pt(B,x-0.08,1.55,z+0.18,0x222222,0.08);
@@ -397,8 +397,9 @@ function tent(B,x,z,rng,scale,open){
   const ph=3.2*s;
   for(const dx of [-1,1]) for(const dz of [-1,1])
     push(B.solid,CYL5,0x6a5a44,x+dx*1.7*s,ph/2,z+dz*1.7*s,0,0.07*s,ph,0.07*s);
-  push(B.solid,CONE4,awn,x,ph+0.65*s,z,rng()*TAU,2.6*s,1.3*s,2.6*s);
-  push(B.solid,CONE4,SNOW_TOP,x,ph+1.15*s,z,rng()*TAU,1.9*s,0.5*s,1.9*s);
+  const ra=rng()*TAU;
+  push(B.solid,CONE4,awn,x,ph+0.65*s,z,ra,2.6*s,1.3*s,2.6*s);
+  push(B.solid,CONE4,SNOW_TOP,x,ph+0.93*s,z,ra,1.55*s,0.75*s,1.55*s);
   // открытая палатка: прилавки под навесом
   push(B.solid,BOX,0x7a5a3a,x,0.5,z,0,2.6*s,1.0,1.1*s);
   push(B.solid,BOX,SNOW_TOP,x,1.04,z,0,2.6*s,0.07,1.1*s);
@@ -413,11 +414,12 @@ function tent(B,x,z,rng,scale,open){
   anchor(B,x,2.6,z);
 }
 function candyCane(B,x,z,rng){
-  push(B.solid,CYL5,0xe8e8ea,x,1.0,z,0,0.09,2.0,0.09);
-  for(let i=0;i<5;i++){
-    push(B.solid,CYL5,i%2?0xd43a3a:0xe8e8ea,x,0.3+i*0.4,z,0,0.1,0.22,0.1);
-  }
-  push(B.solid,CYL5,0xd43a3a,x+0.25,2.05,z,0,0.09,0.5,0.09);
+  push(B.solid,CYL5,0xf2f2f4,x,0.95,z,0,0.09,1.9,0.09);
+  for(const yy of[0.35,0.9,1.45])
+    push(B.solid,CYL5,0xd43a3a,x,yy,z,0,0.096,0.26,0.096);
+  pushE(B.solid,CYL5,0xf2f2f4,x+0.22,1.9,z,0,0,Math.PI/2,0.09,0.46,0.09);
+  push(B.solid,CYL5,0xf2f2f4,x+0.44,1.7,z,0,0.09,0.42,0.09);
+  push(B.solid,CYL5,0xd43a3a,x+0.44,1.68,z,0,0.096,0.24,0.096);
 }
 function binBox(B,x,z){
   push(B.solid,BOX,0x2e4a38,x,0.5,z,0,0.7,1.0,0.7);
@@ -547,23 +549,41 @@ function fountain(B,x,z,rng){
 const TRI=(()=>{const g=new THREE.CylinderGeometry(1,1,1,3);g.rotateZ(Math.PI/2);g.rotateX(-Math.PI/2);return g;})();
 // Монументальное здание (для гранд-площади), фасад смотрит на +z
 function monumental(B,cx,cz,rng){
-  push(B.solid,BOX,0xb0a890,cx,0.5,cz,0,19,1.0,13);
-  push(B.solid,BOX,0xbcb4a0,cx,1.3,cz,0,17,0.8,11.5);
-  push(B.solid,BOX,0xc8c0aa,cx,5.6,cz,0,15,7.6,9.5);
+  push(B.solid,BOX,0xb0a488,cx,0.5,cz,0,19,1.0,13);
+  push(B.solid,BOX,0xbfb294,cx,1.3,cz,0,17,0.8,11.5);
+  push(B.solid,BOX,0xd2c4a0,cx,5.6,cz,0,15,7.6,9.5);
+  for(const px of[-7.2,-2.4,2.4,7.2]){
+    push(B.solid,BOX,0xb8a986,px,5.4,cz+4.83,0,0.6,7.0,0.4);
+    push(B.solid,BOX,0xb8a986,px,5.4,cz-4.83,0,0.6,7.0,0.4);
+  }
+  for(const pz of[-3,0,3]){
+    push(B.solid,BOX,0xb8a986,cx+7.43,5.4,cz+pz,0,0.4,7.0,0.6);
+    push(B.solid,BOX,0xb8a986,cx-7.43,5.4,cz+pz,0,0.4,7.0,0.6);
+  }
   for(let i=0;i<7;i++){
     const px=cx-7.5+i*2.5;
-    push(B.solid,CYL6,0xd8d0ba,px,5.0,cz+5.1,0,0.5,6.8,0.5);
+    push(B.solid,CYL6,0xe4d8b8,px,5.0,cz+5.1,0,0.5,6.8,0.5);
   }
-  push(B.solid,BOX,0xc0b8a2,cx,9.9,cz,0,16,1.3,10.5);
-  push(B.solid,TRI,0xc4bcA6,cx,11.5,cz+5.1,0,14,2.8,3.6);
-  push(B.solid,SPH,0xc4bcA6,cx,13.2,cz,0,3.6,3.6,3.6);
-  push(B.solid,CYL5,0xb0a890,cx,15.2,cz,0,0.3,2.4,0.3);
+  push(B.solid,BOX,0xcabf9e,cx,9.9,cz,0,16,1.3,10.5);
+  push(B.solid,TRI,0xd2c6a4,cx,11.5,cz+5.1,0,14,2.8,3.6);
+  push(B.solid,SPH,0x6fae92,cx,13.2,cz,0,3.6,3.6,3.6);
+  push(B.solid,CYL5,0xd8ccaa,cx,15.2,cz,0,0.3,2.4,0.3);
   push(B.solid,SPH,0xffd86a,cx,16.9,cz,0,0.5,0.5,0.5);
   pt(B,cx,16.9,cz,0xffd86a,4.0);
-  // окна-арки подсвечены
+  // арки-окна с подсветкой со всех сторон
   for(let i=0;i<7;i++){
     const px=cx-7.5+i*2.5;
     push(B.emi,BOX,0xffe2ae,px,4.8,cz+4.85,0,1.0,2.4,0.06);
+    push(B.emi,BOX,0xffd9a8,px,4.8,cz-4.85,0,1.0,2.4,0.06);
+  }
+  for(const pz of[-3,0,3]){
+    push(B.emi,BOX,0xffd9a8,cx+7.55,4.8,cz+pz,0,0.06,2.4,1.0);
+    push(B.emi,BOX,0xffd9a8,cx-7.55,4.8,cz+pz,0,0.06,2.4,1.0);
+  }
+  for(const fx of[-7,7]){
+    push(B.solid,CYL5,0x8a8a96,cx+fx,11.6,cz+4.6,0,0.06,2.6,0.06);
+    push(B.solid,BOX,0xc43a3a,cx+fx+0.55,12.5,cz+4.6,0,1.1,0.6,0.05);
+    pt(B,cx+fx,12.9,cz+4.6,0xffe08a,1.0);
   }
   garland(B,cx-7.5,10.7,cz+5.35,cx+7.5,10.7,cz+5.35,0.3,0.7,rng,FEST);
   garland(B,cx-8.5,1.9,cz+6.6,cx+8.5,1.9,cz+6.6,0.2,0.7,rng,FEST);
@@ -803,7 +823,7 @@ function buildGrand(B,ox,oz,ix,iz,rng){
     pt(B,tx,y+1.1,tz,0xffd86a,6.0);
     helixLights(B,tx,tz,2.6,y+0.4,4.2,0.5,6,rng);
     for(let i=0;i<10;i++){
-      const a=rng()*TAU, rr=6.5+rng()*1.5;
+      const a=rng()*TAU, rr=5+rng()*1.3;
       const px2=tx+Math.cos(a)*rr, pz2=tz+Math.sin(a)*rr;
       const s2=rand2(rng,0.7,1.4);
       const pc=pick([0xc43a3a,0x2e6ac4,0xd4c04a,0x2e7a4a,0x8a3ac4],rng);
@@ -813,8 +833,8 @@ function buildGrand(B,ox,oz,ix,iz,rng){
     }
     for(let i=0;i<4;i++){
       const a=i/4*TAU+0.8;
-      nutcracker(B,tx+Math.cos(a)*7.5,tz+Math.sin(a)*7.5,rng);
-      candyCane(B,tx+Math.cos(a+0.5)*8.2,tz+Math.sin(a+0.5)*8.2,rng);
+      nutcracker(B,tx+Math.cos(a)*8.0,tz+Math.sin(a)*8.0,rng);
+      candyCane(B,tx+Math.cos(a+0.5)*9.0,tz+Math.sin(a+0.5)*9.0,rng);
     }
     anchor(B,tx,10,tz);
   } else if(qx===1&&qz===0){
@@ -825,13 +845,18 @@ function buildGrand(B,ox,oz,ix,iz,rng){
     gazebo(B,ox,oz,rng);
   }
   // палаточные ряды по свободным местам
-  const spots=[[6.5,0],[-6.5,6.5],[0,6.5],[0,-6.5],[-6.5,0],[6.5,6.5],[6.5,-6.5],[-6.5,-6.5]];
-  let placed=0;
   const treeQ=(ix&1)===1&&(iz&1)===1;
+  const monQ=(ix&1)===1&&(iz&1)===0;
+  const stageQ=(ix&1)===0&&(iz&1)===0;
+  let spots;
+  if(treeQ||monQ) spots=[];
+  else if(stageQ) spots=[[0,7],[6.5,7],[-6.5,7],[6.5,-7],[-6.5,-7]];
+  else spots=[[6.5,0],[-6.5,6.5],[0,6.5],[0,-6.5],[-6.5,0],[6.5,6.5],[6.5,-6.5],[-6.5,-6.5]];
+  let placed=0;
   for(const [sx,sz] of spots){
-    if(placed>=5||treeQ) break;
+    if(placed>=5) break;
     if(rng()<0.75){
-      tent(B,ox+sx,oz+sz,rng,rand2(rng,1.2,1.35),true);
+      tent(B,ox+sx,oz+sz,rng,stageQ?rand2(rng,1.15,1.25):rand2(rng,1.2,1.35),true);
       placed++;
     }
   }
