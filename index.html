@@ -988,7 +988,7 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     const horiz=dx!==0;
     const ped=horiz?(dx>0?pedXp:pedXm):(dz>0?pedZp:pedZm);
     if(ped){
-      pushFlat(B.solid,0x82849a,rx,0.10,rz,horiz?8:30,horiz?30:8);
+      pushFlat(B.solid,0x82849a,rx,0.10,rz,horiz?8:28,horiz?28:8);
       for(let gx=0;gx<2;gx++)for(let gz=0;gz<6;gz++){
         const tx=horiz?rx-2+gx*4:rx-11.25+gz*4.5;
         const tz=horiz?rz-11.25+gz*4.5:rz-2+gx*4;
@@ -1002,7 +1002,7 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
       if(horiz) bench(B,rx+dx*3,rz+rand2(rng,-6,6),Math.PI/2,rng);
       else bench(B,rx+rand2(rng,-6,6),rz+dz*3,0,rng);
     } else {
-      pushFlat(B.solid,horiz?ASPH:ASPH2,rx,0.06,rz,horiz?8:30,horiz?30:8);
+      pushFlat(B.solid,horiz?ASPH:ASPH2,rx,0.06,rz,horiz?8:28,horiz?28:8);
       if(dx>0||dz>0){
         for(let d=-12;d<=12;d+=4){
           if(d>-2.5&&d<2.5) continue;
