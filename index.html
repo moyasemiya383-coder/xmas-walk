@@ -1125,7 +1125,8 @@ function snapS(v){
 
 // ═══════════════════ PEDESTRIANS ═══════════════════
 const PED_GEO={
-  leg:(()=>{const g=new THREE.CylinderGeometry(0.07,0.06,0.78,5);g.translate(0,-0.39,0);return g;})(),
+  leg:(()=>{const g=new THREE.CylinderGeometry(0.075,0.062,0.9,5);g.translate(0,-0.45,0);return g;})(),
+  pelvis:new THREE.BoxGeometry(0.38,0.26,0.26),
   arm:(()=>{const g=new THREE.CylinderGeometry(0.05,0.045,0.62,5);g.translate(0,-0.31,0);return g;})(),
   torso:new THREE.BoxGeometry(0.4,0.62,0.24),
   coat:new THREE.BoxGeometry(0.46,0.55,0.3),
@@ -1158,38 +1159,39 @@ function makePed(rng,kid){
   const P={g};
   const skin=pick(SKIN,rng);
   const cloth=pick(CLOTH,rng), cloth2=pick(CLOTH,rng);
-  const kind=Math.floor(rng()*10);
+  const kind=Math.floor(rng()*13);
   let bareLegs=false, bareArms=false, dressColor=null;
   const add=(geo,material,x,y,z)=>{const m=new THREE.Mesh(geo,material);m.position.set(x,y,z);g.add(m);return m;};
   // ноги
-  const legMat=pmat(cloth2);
-  P.legL=add(PED_GEO.leg,legMat,0.11,0.78,0);
-  P.legR=add(PED_GEO.leg,legMat,-0.11,0.78,0);
+  const legMat=pmat(rng()<0.35?0x2a2f3e:cloth2);
+  P.legL=add(PED_GEO.leg,legMat,0.11,0.9,0);
+  P.legR=add(PED_GEO.leg,legMat,-0.11,0.9,0);
+  P.pelvis=add(PED_GEO.pelvis,legMat,0,0.88,0);
   // корпус по типу наряда
   if(kind===0){ // пальто
     add(PED_GEO.torso,pmat(cloth),0,1.1,0);
-    add(PED_GEO.coat,pmat(cloth),0,0.62,0);
+    add(PED_GEO.coat,pmat(cloth),0,0.7,0);
   } else if(kind===1){ // платье (иногда короткое и с открытыми плечами)
     dressColor=pick([0xc43a5a,0xd46a9a,0x8a3ac4,0x2e6ac4,0xc43a3a,0x2e7a4a],rng);
     const short=rng()<0.5;
     bareLegs=short; bareArms=rng()<0.6;
     add(PED_GEO.torso,pmat(dressColor),0,1.12,0);
-    P.skirt=add(short?PED_GEO.skirtShort:PED_GEO.skirt,pmat(dressColor),0,0.95,0);
+    P.skirt=add(short?PED_GEO.skirtShort:PED_GEO.skirt,pmat(dressColor),0,1.03,0);
   } else if(kind===2){ // Санта
     add(PED_GEO.torso,pmat(0xc43030),0,1.1,0);
-    add(PED_GEO.coat,pmat(0xc43030),0,0.62,0);
+    add(PED_GEO.coat,pmat(0xc43030),0,0.7,0);
     add(PED_GEO.beard,emat(0xf0f0f0),0,1.45,0.1);
     P.hat=add(PED_GEO.hatSanta,pmat(0xc43030),0,1.68,0);
     add(PED_GEO.hatBrim,emat(0xf0f0f0),0,1.6,0);
   } else if(kind===3){ // Снегурочка
     dressColor=0x5a8ad4; bareArms=rng()<0.5;
     add(PED_GEO.torso,pmat(0x5a8ad4),0,1.12,0);
-    P.skirt=add(PED_GEO.skirt,pmat(0x5a8ad4),0,0.95,0);
+    P.skirt=add(PED_GEO.skirt,pmat(0x5a8ad4),0,1.03,0);
     add(PED_GEO.crown,emat(0xffd86a),0,1.68,0);
     P.braid=add(PED_GEO.braid,pmat(0xe8e4d8),0,1.5,-0.16);
   } else if(kind===4){ // эльф
     add(PED_GEO.torso,pmat(0x2e7a4a),0,1.1,0);
-    add(PED_GEO.coat,pmat(0x2e7a4a),0,0.62,0);
+    add(PED_GEO.coat,pmat(0x2e7a4a),0,0.7,0);
     P.hat=add(PED_GEO.hatElf,pmat(0x2e7a4a),0,1.66,0);
     add(PED_GEO.hatBrim,pmat(0xd4c04a),0,1.58,0);
   } else if(kind===5){ // костюм ёлки
@@ -1203,21 +1205,41 @@ function makePed(rng,kid){
     bareLegs=true;
   } else if(kind===7){ // олень
     add(PED_GEO.torso,pmat(0x7a5230),0,1.1,0);
-    add(PED_GEO.coat,pmat(0x7a5230),0,0.62,0);
+    add(PED_GEO.coat,pmat(0x7a5230),0,0.7,0);
     P.al1=add(PED_GEO.antler,pmat(0x4a3020),0.12,1.62,0);
     P.al2=add(PED_GEO.antler,pmat(0x4a3020),-0.12,1.62,0);
     add(PED_GEO.scarf,pmat(0xc43a3a),0,1.36,0);
   } else if(kind===8){ // ангел
     dressColor=0xf0f0f8; bareArms=true;
     add(PED_GEO.torso,pmat(0xf0f0f8),0,1.12,0);
-    P.skirt=add(PED_GEO.skirt,pmat(0xf0f0f8),0,0.95,0);
+    P.skirt=add(PED_GEO.skirt,pmat(0xf0f0f8),0,1.03,0);
     P.halo=add(PED_GEO.halo,emat(0xffe9b0),0,1.72,0);
     P.halo.rotation.x=Math.PI/2;
+  } else if(kind===10){ // Дед Мороз (синяя шуба)
+    add(PED_GEO.torso,pmat(0x3a5ac4),0,1.1,0);
+    add(PED_GEO.coat,pmat(0x3a5ac4),0,0.7,0);
+    add(PED_GEO.beard,emat(0xf0f0f0),0,1.45,0.1);
+    add(PED_GEO.hatSanta,pmat(0x3a5ac4),0,1.68,0);
+    add(PED_GEO.hatBrim,emat(0xf0f0f0),0,1.6,0);
+  } else if(kind===11){ // костюм снеговика
+    add(PED_GEO.torso,pmat(0xf0f4fa),0,1.1,0);
+    add(PED_GEO.coat,pmat(0xf0f4fa),0,0.7,0);
+    add(new THREE.BoxGeometry(0.07,0.07,0.03),pmat(0x22242e),0,0.9,0.17);
+    add(new THREE.BoxGeometry(0.07,0.07,0.03),pmat(0x22242e),0,0.74,0.17);
+    const nose=new THREE.Mesh(PED_GEO.hatSanta,pmat(0xd4691e));nose.scale.set(0.5,0.6,0.5);nose.rotation.x=Math.PI/2;nose.position.set(0,1.5,0.12);g.add(nose);
+    const bucket=new THREE.Mesh(PED_GEO.hatBrim,pmat(0x2a2a34));bucket.scale.set(1.15,1.5,1.15);bucket.position.set(0,1.67,0);g.add(bucket);
+  } else if(kind===12){ // пряничный человечек
+    add(PED_GEO.torso,pmat(0x8a5a2e),0,1.1,0);
+    add(PED_GEO.coat,pmat(0x8a5a2e),0,0.7,0);
+    add(new THREE.BoxGeometry(0.07,0.07,0.03),emat(0xfff2cc),0,0.9,0.17);
+    add(new THREE.BoxGeometry(0.07,0.07,0.03),emat(0xfff2cc),0,0.74,0.17);
+    add(PED_GEO.scarf,pmat(0xf0f0f8),0,1.36,0);
   } else { // свитер и джинсы
     add(PED_GEO.torso,pmat(cloth),0,1.1,0);
-    add(PED_GEO.coat,pmat(cloth2),0,0.68,0);
+    add(PED_GEO.coat,pmat(cloth2),0,0.74,0);
     if(rng()<0.5) add(PED_GEO.scarf,pmat(pick(CLOTH,rng)),0,1.36,0);
   }
+  if(bareLegs){const sm=pmat(skin);P.legL.material=sm;P.legR.material=sm;if(P.pelvis)P.pelvis.material=sm;}
   // руки
   const armMat=pmat(bareArms&&dressColor?dressColor:(kind===1&&bareArms?skin:cloth));
   P.armL=add(PED_GEO.arm,armMat,0.26,1.34,0);
@@ -1232,14 +1254,14 @@ function makePed(rng,kid){
   else if(hairKind===2){add(PED_GEO.hairCap,pmat(hc),0,1.56,0);P.pony=add(PED_GEO.pony,pmat(hc),0,1.55,-0.14);}
   else {add(PED_GEO.hairCap,pmat(hc),0,1.56,0);P.braidH=add(PED_GEO.braid,pmat(hc),0,1.5,-0.16);}
   // головной убор
-  if(kind!==2&&kind!==3&&kind!==4&&rng()<0.55){
+  if(kind!==2&&kind!==3&&kind!==4&&kind!==10&&kind!==11&&rng()<0.55){
     const hk=Math.floor(rng()*3);
     if(hk===0){add(PED_GEO.hatSanta,pmat(pick([0xc43030,0x2e7a4a,0x8a3ac4],rng)),0,1.7,0);add(PED_GEO.hatBrim,emat(0xf0f0f0),0,1.62,0);}
     else if(hk===1) add(PED_GEO.hatBeanie,pmat(pick([0xc43a3a,0x2e6ac4,0x2e7a4a,0xd4c04a],rng)),0,1.6,0);
     else add(PED_GEO.hatBrim,pmat(pick(CLOTH,rng)),0,1.64,0);
   }
   // шарф
-  if(kind!==7&&rng()<0.45){
+  if(kind!==7&&kind!==12&&rng()<0.45){
     P.scarfM=add(PED_GEO.scarf,pmat(pick([0xc43a3a,0x2e6ac4,0xd4c04a,0x2e7a4a],rng)),0,1.38,0);
     P.scarfM.rotation.x=Math.PI/2;
   }
@@ -1248,7 +1270,7 @@ function makePed(rng,kid){
   return P;
 }
 const peds=[];
-let PED_TARGET=26;
+let PED_TARGET=130;
 function poiPick(rng){
   const cix=Math.round(player.x/CELL),ciz=Math.round(player.z/CELL);
   const bag=[];
@@ -1325,7 +1347,7 @@ function updatePeds(dt){
     else{p.P.g.position.set(p.pos,0,p.line+w);p.P.g.rotation.y=p.dir>0?Math.PI/2:-Math.PI/2;}
     p.t+=dt*p.speed*3.4;
     const s1=Math.sin(p.t),c1=Math.cos(p.t);
-    if(p.P.legL){p.P.legL.rotation.x=s1*0.55;p.P.legR.rotation.x=-s1*0.55;}
+    if(p.P.legL){p.P.legL.rotation.x=s1*0.45;p.P.legR.rotation.x=-s1*0.45;}
     if(p.P.armL){p.P.armL.rotation.x=-s1*0.4;p.P.armR.rotation.x=s1*0.4;}
     if(p.P.skirt){p.P.skirt.rotation.x=c1*0.07;p.P.skirt.rotation.z=s1*0.05;}
     if(p.P.scarfM)p.P.scarfM.position.y=1.38+Math.abs(c1)*0.02;
@@ -1333,7 +1355,7 @@ function updatePeds(dt){
     if(p.P.braidH)p.P.braidH.rotation.x=c1*0.12;
     if(p.P.cone)p.P.cone.rotation.z=c1*0.05;
     if(p.P.halo)p.P.halo.position.y=1.72+Math.abs(s1)*0.015;
-    p.P.g.position.y=Math.abs(c1)*0.035;
+    p.P.g.position.y=Math.abs(c1)*0.02;
     const dx=p.P.g.position.x-player.x,dz=p.P.g.position.z-player.z;
     if(dx*dx+dz*dz>95*95){scene.remove(p.P.g);peds.splice(i,1);}
   }
@@ -1342,7 +1364,8 @@ function updatePeds(dt){
 
 // ═══════════════════ CARS ═══════════════════
 const cars=[];
-let CAR_TARGET=5;
+let CAR_TARGET=25;
+const CAR_WREATH=new THREE.TorusGeometry(0.26,0.08,6,12);
 function buildCarMesh(rng){
   const g=new THREE.Group();
   const col=pick(CAR_COLORS,rng);
@@ -1355,6 +1378,27 @@ function buildCarMesh(rng){
   m(BOX,emat(0xfff2cc),0.6,0.75,2.12).scale.set(0.3,0.2,0.06);
   m(BOX,emat(0xff3a3a),-0.6,0.75,-2.12).scale.set(0.3,0.16,0.06);
   m(BOX,emat(0xff3a3a),0.6,0.75,-2.12).scale.set(0.3,0.16,0.06);
+  const decor=rng();
+  if(decor<0.85){
+    m(CAR_WREATH,pmat(0x1e6a34),0,0.78,2.16);
+    m(BOX,emat(0xff3a3a),0,1.04,2.16).scale.set(0.16,0.12,0.08);
+  }
+  m(BOX,emat(0xffd27a),0.99,1.02,0.4).scale.set(0.04,0.07,3.2);
+  m(BOX,emat(0xffd27a),-0.99,1.02,0.4).scale.set(0.04,0.07,3.2);
+  m(BOX,pmat(0x3a3a44),0,1.72,0.2).scale.set(1.5,0.05,0.1);
+  m(BOX,pmat(0x3a3a44),0,1.72,-0.8).scale.set(1.5,0.05,0.1);
+  if(decor>0.35){
+    const gc=pick([0xc43a3a,0x2e7a4a,0x2e6ac4],rng);
+    m(BOX,pmat(gc),0.25,1.92,-0.3).scale.set(0.42,0.34,0.42);
+    m(BOX,emat(0xffe9b0),0.25,1.92,-0.3).scale.set(0.46,0.08,0.1);
+    if(decor>0.7){
+      m(BOX,pmat(0xd4c04a),-0.3,1.89,-0.35).scale.set(0.34,0.28,0.34);
+      m(BOX,emat(0xffe9b0),-0.3,1.89,-0.35).scale.set(0.38,0.07,0.09);
+    }
+  }
+  m(BOX,pmat(0x3a3a44),0.92,1.42,0.85).scale.set(0.14,0.1,0.06);
+  m(BOX,pmat(0x3a3a44),-0.92,1.42,0.85).scale.set(0.14,0.1,0.06);
+  m(BOX,pmat(SNOW_TOP),0,1.13,1.2).scale.set(1.7,0.05,1.2);
   const hg=new THREE.BufferGeometry();
   hg.setAttribute('position',new THREE.Float32BufferAttribute([-0.6,0.8,2.3, 0.6,0.8,2.3],3));
   hg.setAttribute('pcolor',new THREE.Float32BufferAttribute([1,0.95,0.8, 1,0.95,0.8],6));
@@ -1822,8 +1866,8 @@ function loop(now){
   }
   if(perfTimer>4){
     perfTimer=0;
-    if(fpsAvg<27){PED_TARGET=Math.max(12,PED_TARGET-6);CAR_TARGET=Math.max(2,CAR_TARGET-1);}
-    else if(fpsAvg>50){PED_TARGET=Math.min(26,PED_TARGET+4);CAR_TARGET=Math.min(5,CAR_TARGET+1);}
+    if(fpsAvg<27){PED_TARGET=Math.max(20,PED_TARGET-12);CAR_TARGET=Math.max(4,CAR_TARGET-2);}
+    else if(fpsAvg>50){PED_TARGET=Math.min(130,PED_TARGET+8);CAR_TARGET=Math.min(25,CAR_TARGET+2);}
   }
 }
 
