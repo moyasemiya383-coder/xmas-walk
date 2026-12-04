@@ -1056,6 +1056,7 @@ function buildChunk(ix,iz){
   else if(type==='grand')buildGrand(B,ox,oz,ix,iz,rng);
   else if(type==='bigpark')buildBigPark(B,ox,oz,ix,iz,rng);
   const entry={meshes:[],anchors:B.anchors,aabbs:B.aabbs};
+  for(const a of B.aabbs)obstAdd(a);
   if(B.solid.length){const g=mergeGeos(B.solid);const m=new THREE.Mesh(g,MAT_SOLID);chunkGroup.add(m);entry.meshes.push(m);}
   if(B.emi.length){const g=mergeGeos(B.emi);const m=new THREE.Mesh(g,MAT_EMISSIVE);chunkGroup.add(m);entry.meshes.push(m);}
   if(B.pp.length){
@@ -1072,6 +1073,7 @@ function buildChunk(ix,iz){
 function disposeChunk(key){
   const e=chunks.get(key); if(!e)return;
   for(const m of e.meshes){chunkGroup.remove(m);m.geometry.dispose();}
+  for(const a of e.aabbs)obstRemove(a);
   chunks.delete(key);
 }
 function updateChunks(px,pz,budget){
@@ -1087,6 +1089,22 @@ function updateChunks(px,pz,budget){
   }
   q.sort((a,b)=>a[2]-b[2]);
   for(let i=0;i<Math.min(budget,q.length);i++) buildChunk(q[i][0],q[i][1]);
+}
+const obstGrid=new Map();
+function obstAdd(a){
+  const gx1=Math.floor(a.x1/5),gx2=Math.floor(a.x2/5),gz1=Math.floor(a.z1/5),gz2=Math.floor(a.z2/5);
+  for(let gx=gx1;gx<=gx2;gx++)for(let gz=gz1;gz<=gz2;gz++){
+    const k=gx+'_'+gz;let s=obstGrid.get(k);
+    if(!s){s=[];obstGrid.set(k,s);}
+    s.push(a);
+  }
+}
+function obstRemove(a){
+  const gx1=Math.floor(a.x1/5),gx2=Math.floor(a.x2/5),gz1=Math.floor(a.z1/5),gz2=Math.floor(a.z2/5);
+  for(let gx=gx1;gx<=gx2;gx++)for(let gz=gz1;gz<=gz2;gz++){
+    const s=obstGrid.get(gx+'_'+gz);
+    if(s){const i2=s.indexOf(a);if(i2>=0)s.splice(i2,1);}
+  }
 }
 function nearbyAABBs(px,pz){
   const pcx=Math.floor(px/CELL),pcz=Math.floor(pz/CELL),out=[];
@@ -1296,17 +1314,26 @@ function spawnPedGroup(){
   let axis,line,pos,roam=null;
   if(poi){
     const cx=poi[0]*CELL,cz=poi[1]*CELL;
-    const atBazaar=cellType(poi[0],poi[1])==='bazaar';
     axis=rng()<0.5?'x':'z';
-    if(atBazaar){
+    const ty=cellType(poi[0],poi[1]);
+    const atBazaar=ty==='bazaar';
+    if(ty==='grand'){
+      const side=Math.floor(rng()*4),off=12.5;
+      if(side===0){axis='x';line=cz-off;pos=cx+rand2(rng,-12,12);}
+      else if(side===1){axis='x';line=cz+off;pos=cx+rand2(rng,-12,12);}
+      else if(side===2){axis='z';line=cx-off;pos=cz+rand2(rng,-12,12);}
+      else{axis='z';line=cx+off;pos=cz+rand2(rng,-12,12);}
+      roam={x:cx,z:cz,r:12};
+    }else if(atBazaar){
       const aisle=pick([-9.5,-3.2,3.2,9.5],rng);
       line=(axis==='z'?cx:cz)+aisle;
       pos=(axis==='z'?cz:cx)+rand2(rng,-7,7);
+      roam={x:cx,z:cz,r:7.5};
     }else{
       line=(axis==='z'?cx:cz)+rand2(rng,-6,6);
       pos=(axis==='z'?cz:cx)+rand2(rng,-6,6);
+      roam={x:cx,z:cz,r:8.5};
     }
-    roam={x:cx,z:cz,r:atBazaar?7.5:8.5};
   }else{
     axis=rng()<0.5?'x':'z';
     line=snapS(axis==='z'?player.x+rand(-60,60):player.z+rand(-60,60));
@@ -1321,13 +1348,31 @@ function spawnPedGroup(){
   for(let i=0;i<n;i++){
     const kid=family?rng()<0.5:rng()<0.15;
     const P=makePed(rng,kid);
-    const ped={P,axis,line:line+rand(-0.5,0.5),pos:pos+i*1.1,dir,speed:speed*rand2(rng,0.9,1.1),t:rng()*10,node:0,wob:rng()*10,roam};
+    const ped={P,axis,line:line+rand(-0.5,0.5),pos:pos+i*1.1,dir,speed:speed*rand2(rng,0.9,1.1),t:rng()*10,node:0,wob:rng()*10,roam,kid};
     ped.node=nextSVal(ped.pos,ped.dir)??ped.pos+ped.dir*20;
     scene.add(P.g);
     peds.push(ped);
   }
 }
+function pedPush(p,px,pz){
+  if(p.axis==='z'){p.line+=px*0.3;p.pos+=pz;p.P.g.position.x+=px*0.3;p.P.g.position.z+=pz;}
+  else{p.pos+=px;p.line+=pz*0.3;p.P.g.position.x+=px;p.P.g.position.z+=pz*0.3;}
+}
+function pedObstaclePush(p){
+  const g=p.P.g.position;
+  const obs=obstGrid.get(Math.floor(g.x/5)+'_'+Math.floor(g.z/5));
+  if(!obs)return;
+  for(const b of obs){
+    const cx=clamp(g.x,b.x1,b.x2),cz=clamp(g.z,b.z1,b.z2);
+    const dx=g.x-cx,dz=g.z-cz,d2=dx*dx+dz*dz;
+    if(d2<0.1024){
+      if(d2>1e-6){const d=Math.sqrt(d2);pedPush(p,dx/d*(0.32-d),dz/d*(0.32-d));}
+      else pedPush(p,0.32,0);
+    }
+  }
+}
 function updatePeds(dt){
+  const now=performance.now();
   for(let i=peds.length-1;i>=0;i--){
     const p=peds[i];
     p.pos+=p.dir*p.speed*dt;
@@ -1348,19 +1393,55 @@ function updatePeds(dt){
     const w=Math.sin(p.wob+performance.now()*0.001)*0.4;
     if(p.axis==='z'){p.P.g.position.set(p.line+w,0,p.pos);p.P.g.rotation.y=p.dir>0?0:Math.PI;}
     else{p.P.g.position.set(p.pos,0,p.line+w);p.P.g.rotation.y=p.dir>0?Math.PI/2:-Math.PI/2;}
-    p.t+=dt*p.speed*3.4;
+    pedObstaclePush(p);
+    p.t+=dt*p.speed*(p.kid?4.4:3.4);
     const s1=Math.sin(p.t),c1=Math.cos(p.t);
-    if(p.P.legL){p.P.legL.rotation.x=s1*0.45;p.P.legR.rotation.x=-s1*0.45;}
-    if(p.P.armL){p.P.armL.rotation.x=-s1*0.4;p.P.armR.rotation.x=s1*0.4;}
+    const legA=p.kid?0.62:0.45,armA=p.kid?0.75:0.4;
+    if(p.P.legL){p.P.legL.rotation.x=s1*legA;p.P.legR.rotation.x=-s1*legA;}
+    if(p.P.armL){p.P.armL.rotation.x=-s1*armA;p.P.armR.rotation.x=s1*armA;}
+    if(p.kid)p.P.g.rotation.z=s1*0.06;
     if(p.P.skirt){p.P.skirt.rotation.x=c1*0.07;p.P.skirt.rotation.z=s1*0.05;}
     if(p.P.scarfM)p.P.scarfM.position.y=1.38+Math.abs(c1)*0.02;
     if(p.P.pony)p.P.pony.rotation.x=c1*0.15;
     if(p.P.braidH)p.P.braidH.rotation.x=c1*0.12;
     if(p.P.cone)p.P.cone.rotation.z=c1*0.05;
     if(p.P.halo)p.P.halo.position.y=1.72+Math.abs(s1)*0.015;
-    p.P.g.position.y=Math.abs(c1)*0.02;
+    p.P.g.position.y=Math.abs(c1)*0.02+(p.kid?Math.abs(s1)*0.07:0);
     const dx=p.P.g.position.x-player.x,dz=p.P.g.position.z-player.z;
     if(dx*dx+dz*dz>95*95){scene.remove(p.P.g);peds.splice(i,1);}
+  }
+  for(let i=0;i<peds.length;i++){
+    const a=peds[i];
+    for(let j=i+1;j<peds.length;j++){
+      const b=peds[j];
+      const dx=b.P.g.position.x-a.P.g.position.x,dz=b.P.g.position.z-a.P.g.position.z;
+      const d2=dx*dx+dz*dz;
+      if(d2<0.36&&d2>1e-6){
+        const d=Math.sqrt(d2),k=(0.6-d)/d*0.5;
+        pedPush(b,dx*k,dz*k);
+        pedPush(a,-dx*k,-dz*k);
+      }
+    }
+  }
+  for(const p of peds){
+    const dx=p.P.g.position.x-player.x,dz=p.P.g.position.z-player.z;
+    const d2=dx*dx+dz*dz;
+    if(d2<0.49&&d2>1e-6){
+      const d=Math.sqrt(d2),k=(0.7-d)/d;
+      pedPush(p,dx*k*0.8,dz*k*0.8);
+      player.x-=dx*k*0.25;player.z-=dz*k*0.25;
+    }
+  }
+  for(const c of cars){
+    const hx=c.axis==='x'?2.4:1.2,hz=c.axis==='x'?1.2:2.4;
+    const cx0=c.g.position.x,cz0=c.g.position.z;
+    for(const p of peds){
+      const dx=p.P.g.position.x-cx0,dz=p.P.g.position.z-cz0;
+      if(Math.abs(dx)>hx||Math.abs(dz)>hz)continue;
+      const ox=hx-Math.abs(dx),oz=hz-Math.abs(dz);
+      if(ox<oz)pedPush(p,(dx>=0?ox:-ox),0);
+      else pedPush(p,0,(dz>=0?oz:-oz));
+    }
   }
   while(peds.length<PED_TARGET) spawnPedGroup();
 }
@@ -1436,6 +1517,14 @@ function respawnCar(c,near){
   c.v=c.speed;
   if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.dir>0?0:Math.PI;}
   else{c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);c.g.rotation.y=c.dir>0?Math.PI/2:-Math.PI/2;}
+  let guard=0;
+  while(guard++<5){
+    const seg=Math.floor((c.pos+22)/CELL);
+    if(!(c.axis==='x'?isPedX(c.k,seg):isPedZ(c.k,seg)))break;
+    c.k+=c.dir>0?1:-1;
+    if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.dir>0?0:Math.PI;}
+    else{c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);c.g.rotation.y=c.dir>0?Math.PI/2:-Math.PI/2;}
+  }
 }
 function updateCars(dt){
   while(cars.length<CAR_TARGET){
@@ -1445,19 +1534,27 @@ function updateCars(dt){
     cars.push(c);
   }
   for(const c of cars){
-    c.v=lerp(c.v,c.speed,dt*2);
-    c.pos+=c.dir*c.v*dt;
-    for(const o of cars){
-      if(o!==c&&o.axis===c.axis&&o.k===c.k&&o.lane===c.lane){
-        const d=(o.pos-c.pos)*c.dir;
-        if(d>0&&d<9) c.v=Math.min(c.v,Math.max(0,(d-4)));
-      }
+    const fx=c.axis==='x'?c.dir:0,fz=c.axis==='x'?0:c.dir;
+    const cx0=c.g.position.x,cz0=c.g.position.z;
+    let blocked=false;
+    for(const p of peds){
+      const dx=p.P.g.position.x-cx0,dz=p.P.g.position.z-cz0;
+      const along=dx*fx+dz*fz;
+      if(along>0.5&&along<11&&Math.abs(dx*fz-dz*fx)<2.6){blocked=true;break;}
     }
-    const seg=Math.floor((c.pos+22)/CELL);
-    const segAhead=Math.floor((c.pos+c.dir*10+22)/CELL);
-    const ped=c.axis==='x'?(isPedX(c.k,seg)||isPedX(c.k,segAhead)):(isPedZ(c.k,seg)||isPedZ(c.k,segAhead));
-    const rel=c.pos-player[c.axis==='x'?'z':'x'];
-    if(ped||Math.abs(rel)>115){respawnCar(c,false);continue;}
+    if(!blocked){
+      const dx=player.x-cx0,dz=player.z-cz0,along=dx*fx+dz*fz;
+      if(along>0.5&&along<11&&Math.abs(dx*fz-dz*fx)<2.6)blocked=true;
+    }
+    if(!blocked)for(const o of cars){
+      if(o===c)continue;
+      const dx=o.g.position.x-cx0,dz=o.g.position.z-cz0;
+      const along=dx*fx+dz*fz;
+      if(along>0.5&&along<10&&Math.abs(dx*fz-dz*fx)<2.2){blocked=true;break;}
+    }
+    c.v=lerp(c.v,blocked?0:c.speed,dt*(blocked?4:1.2));
+    c.pos+=c.dir*c.v*dt;
+    if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115){respawnCar(c,false);continue;}
     if(c.axis==='x') c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);
     else c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);
   }
