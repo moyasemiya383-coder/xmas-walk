@@ -1494,6 +1494,7 @@ function setAuto(on){
   autoMode=on;
   el.topright.classList.toggle('hidden',on);
   el.autoBadge.classList.toggle('show',on);
+  if(on)reqWake();else relWake();
   if(!on){
     lastActivity=performance.now();
     showHelp(3000);
@@ -1581,7 +1582,22 @@ function updateManual(dt,mx,mz){
 
 // ═══════════════════ INPUT ═══════════════════
 const keys={};
-function activity(){lastActivity=performance.now();}
+function activity(){lastActivity=performance.now();if(autoMode&&!wakeLock)reqWake();}
+let wakeLock=null;
+async function reqWake(){
+  try{
+    if('wakeLock' in navigator){
+      wakeLock=await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release',()=>{wakeLock=null;});
+    }
+  }catch(e){}
+}
+function relWake(){if(wakeLock){try{wakeLock.release();}catch(e){}wakeLock=null;}}
+if(document.addEventListener)document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&autoMode)reqWake();});
+function lockPortrait(){
+  try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('portrait').catch(()=>{});}catch(e){}
+}
+lockPortrait();
 addEventListener('keydown',e=>{
   if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
   keys[e.code]=true;activity();
@@ -1599,6 +1615,7 @@ function keyVector(){
 let joyId=null,joyBase=null,joyVec=[0,0],lookId=null,lookLast=null;
 const joyZone=document.getElementById('joystickZone'),joyKnob=document.getElementById('joystickKnob');
 addEventListener('pointerdown',e=>{
+  lockPortrait();
   initAudio();
   if(e.clientX<innerWidth*0.45&&joyId===null){
     joyId=e.pointerId;joyBase=[e.clientX,e.clientY];joyVec=[0,0];
