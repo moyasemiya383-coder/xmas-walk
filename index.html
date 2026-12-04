@@ -243,7 +243,7 @@ const HC=CORE/2;                        // 10
 const SW_MID=HC+SW_W/2;                 // 11.5 — ось тротуара
 const CURB_MID=HC+SW_W+CURB_W/2;        // 13.5 — бордюрная полоса, на ней стоят столбы
 const R=3;                              // радиус чанков (бесконечная генерация по ходу)
-const SNOW_TOP=0xdfe8f8, ASPH=0x33333f, ASPH2=0x2b2b36;
+const SNOW_TOP=0xdfe8f8, ASPH=0x454b58, ASPH2=0x3c4250;
 
 // ── Типы ячеек (детерминированные, мир бесконечен во все стороны) ──
 function regionType(rx,rz){
@@ -1014,16 +1014,6 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
         if(horiz) pushFlat(B.solid,0xcfd4e2,ox+dx*(15.3+k*1.15),0.09,oz,0.55,3.4);
         else pushFlat(B.solid,0xcfd4e2,ox,0.09,oz+dz*(15.3+k*1.15),3.4,0.55);
       }
-      for(let i2=0;i2<3;i2++){
-        const L=rand2(rng,6,13),o2=rand2(rng,-12,12),w2=rand2(rng,1.0,1.7);
-        if(horiz) pushFlat(B.solid,0xdde6f4,rx-dx*3.2,0.075,rz+o2,w2,L);
-        else pushFlat(B.solid,0xdde6f4,rx+o2,0.075,rz-dz*3.1,L,w2);
-      }
-      for(let i=0;i<4;i++)
-        pushFlat(B.solid,0xb6c0d8,rx+rand2(rng,-3.5,3.5),0.075,rz+rand2(rng,-12,12),
-          horiz?rand2(rng,1.5,3.5):rand2(rng,1.5,4.5),horiz?rand2(rng,1.5,4.5):rand2(rng,1.5,3.5));
-      if(rng()<0.55)
-        pushFlat(B.solid,0x8aa0c0,rx+rand2(rng,-3,3),0.075,rz+rand2(rng,-11,11),rand2(rng,2,3.5),rand2(rng,2,3.5));
     }
   }
   for(const sx of[-1,1])for(const sz of[-1,1]){
@@ -1031,8 +1021,6 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     const px=sx>0?pedXp:pedXm, pz=sz>0?pedZp:pedZm;
     if(px&&pz){ pushFlat(B.solid,0x82849a,cx,0.10,cz,8,8); continue; }
     pushFlat(B.solid,ASPH,cx,0.06,cz,8,8);
-    pushFlat(B.solid,0xdde6f4,cx-sx*3.0,0.075,cz,1.7,8);
-    pushFlat(B.solid,0xdde6f4,cx,0.075,cz-sz*3.0,8,1.7);
   }
   lampPost(B,ox-13.5,oz-13.5,rng); lampPost(B,ox+13.5,oz-13.5,rng);
   lampPost(B,ox-13.5,oz+13.5,rng); lampPost(B,ox+13.5,oz+13.5,rng);
