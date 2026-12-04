@@ -1840,7 +1840,7 @@ function boot(){
   el.prog.style.width=(100*(1-bootList.length/bootTotal))+'%';
   el.loaderMsg.textContent=bootMsgs[Math.min(bootMsgs.length-1,Math.floor((1-bootList.length/bootTotal)*bootMsgs.length))];
   if(bootList.length){requestAnimationFrame(boot);return;}
-  el.loaderMsg.textContent='🎄 Коснитесь, чтобы начать прогулку';
+  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или кнопку геймпада';
   el.loader.classList.add('wait');
   const startGame=()=>{
     if(started)return;
@@ -1855,11 +1855,17 @@ function boot(){
   };
   addEventListener('pointerdown',startGame);
   addEventListener('keydown',startGame);
+  const gpActive=gp=>{
+    if(!gp||!gp.connected)return false;
+    if(gp.buttons)for(const b of gp.buttons)if(b&&(b.pressed||b.value>0.5))return true;
+    if(gp.axes)for(const a of gp.axes)if(Math.abs(a)>0.5)return true;
+    return false;
+  };
   const gpPoll=setInterval(()=>{
     if(started){clearInterval(gpPoll);return;}
     const gps=navigator.getGamepads?navigator.getGamepads():[];
-    for(const gp of gps){if(gp&&gp.connected&&gp.buttons&&gp.buttons.some&&gp.buttons.some(b=>b&&b.pressed)){startGame();break;}}
-  },300);
+    for(const gp of gps)if(gpActive(gp)){startGame();break;}
+  },200);
 }
 boot();
 </script>
