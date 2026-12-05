@@ -1357,9 +1357,10 @@ function spawnPedGroup(){
     peds.push(ped);
   }
 }
-function pedPush(p,px,pz){
-  if(p.axis==='z'){p.line+=px*0.3;p.pos+=pz;p.P.g.position.x+=px*0.3;p.P.g.position.z+=pz;}
-  else{p.pos+=px;p.line+=pz*0.3;p.P.g.position.x+=px;p.P.g.position.z+=pz*0.3;}
+function pedPush(p,px,pz,f){
+  f=f===undefined?0.3:f;
+  if(p.axis==='z'){p.line+=px*f;p.pos+=pz;p.P.g.position.x+=px*f;p.P.g.position.z+=pz;}
+  else{p.pos+=px;p.line+=pz*f;p.P.g.position.x+=px;p.P.g.position.z+=pz*f;}
 }
 function pedCorridor(px,pz,axis,dir){
   const latIsX=axis==='z';
@@ -1483,8 +1484,8 @@ function updatePeds(dt){
       const dx=p.P.g.position.x-cx0,dz=p.P.g.position.z-cz0;
       if(Math.abs(dx)>hx||Math.abs(dz)>hz)continue;
       const ox=hx-Math.abs(dx),oz=hz-Math.abs(dz);
-      if(ox<oz)pedPush(p,(dx>=0?ox:-ox),0);
-      else pedPush(p,0,(dz>=0?oz:-oz));
+      if(ox<oz)pedPush(p,(dx>=0?ox:-ox),0,1);
+      else pedPush(p,0,(dz>=0?oz:-oz),1);
     }
   }
   while(peds.length<PED_TARGET) spawnPedGroup();
@@ -1597,16 +1598,19 @@ function updateCars(dt){
   }
   for(const c of cars){
     const cx0=c.g.position.x,cz0=c.g.position.z;
-    let aPed=Infinity,aCar=Infinity,aRoad=Infinity,perpBlock=false;
+    let aPed=Infinity,aCar=Infinity,aRoad=Infinity,perpBlock=false,touch=false;
+    const bhx=c.axis==='x'?1.25:2.4,bhz=c.axis==='x'?2.4:1.25;
     for(const p of peds){
       const dx=p.P.g.position.x-cx0,dz=p.P.g.position.z-cz0;
       const a=(c.axis==='x'?dz:dx)*c.dir,w=c.axis==='x'?dx:dz;
       if(a>-4.5&&a<20&&Math.abs(w)<2.4&&a<aPed)aPed=a;
+      if(Math.abs(dx)<bhx+0.15&&Math.abs(dz)<bhz+0.15)touch=true;
     }
     {
       const dx=player.x-cx0,dz=player.z-cz0;
       const a=(c.axis==='x'?dz:dx)*c.dir,w=c.axis==='x'?dx:dz;
       if(a>-4.5&&a<20&&Math.abs(w)<3.2)aPed=Math.min(aPed,a);
+      if(Math.abs(dx)<bhx&&Math.abs(dz)<bhz)touch=true;
     }
     let blockerO=null;
     for(const o of cars){
@@ -1616,7 +1620,7 @@ function updateCars(dt){
       if(o.axis===c.axis){
         if(a>-4.7&&a<20&&Math.abs(w)<2.4&&a<aCar){aCar=a;blockerO=o;}
       }else{
-        if(a>-3&&a<14&&Math.abs(w)<2.4){perpBlock=true;if(a-3.5<aCar)aCar=a-3.5;}
+        if(a>-3&&a<14&&Math.abs(w)<2.9){perpBlock=true;if(a-3.5<aCar)aCar=a-3.5;}
         const myCross=c.axis==='x'?(o.k*CELL+22-cz0)*c.dir:(o.k*CELL+22-cx0)*c.dir;
         const oCross=c.axis==='x'?(c.k*CELL+22-o.g.position.z)*o.dir:(c.k*CELL+22-o.g.position.x)*o.dir;
         if(myCross>1&&myCross<14&&oCross>0.5&&oCross<14&&o.v>0.5&&(oCross<myCross-0.5||(Math.abs(oCross-myCross)<=0.5&&cars.indexOf(c)>cars.indexOf(o)))){
@@ -1661,7 +1665,7 @@ function updateCars(dt){
     target=clamp(target,0,c.speed);
     if(perpBlock&&c.v<0.5){
       c.stuck+=dt;
-      if(c.stuck>4&&aPed>4&&aRoad>6)target=Math.max(target,1.0);
+      if(c.stuck>4&&aPed>4&&aRoad>6&&aCar>5.5)target=Math.max(target,1.0);
     } else c.stuck=0;
     if(aRoad<6&&c.v<0.3){
       c.uT+=dt;
@@ -1669,11 +1673,13 @@ function updateCars(dt){
     } else c.uT=0;
     if(blockerO&&blockerO.v<0.3&&aCar>0.5&&aCar<4.5&&c.v<0.5)c.revT=(c.revT||0)+dt;
     else if(aPed<3.2&&aPed>-1&&c.v<0.5)c.revT=(c.revT||0)+dt;
+    else if(perpBlock&&c.v<0.5&&c.stuck>1.5)c.revT=(c.revT||0)+dt;
     else if(!blockerO||aCar>=5.6)c.revT=0;
+    if(touch){c.v=Math.min(c.v,0);c.revT=Math.max(c.revT||0,0.6);}
     if(c.revT>0.5)target=Math.min(target,-1.4);
     c.v=lerp(c.v,target,dt*(target<c.v?(aPed<6?12:3.5):1.2));
-    if(aPed<6)c.v=Math.min(c.v,Math.sqrt(Math.max(0,aPed-3.2)*16));
-    if(aPed<0)c.v=Math.max(c.v,-Math.sqrt(Math.max(0,aPed+2.4)*16));
+    if(aPed<8)c.v=Math.min(c.v,Math.sqrt(Math.max(0,aPed-3.2)*25));
+    if(aPed<0)c.v=Math.max(c.v,-Math.sqrt(Math.max(0,aPed+2.4)*25));
     c.pos+=c.dir*c.v*dt;
     if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115){respawnCar(c,false);continue;}
     c.lane=lerp(c.lane,c.dir>0?-3.6:3.6,Math.min(1,dt*1.5));
@@ -2094,7 +2100,7 @@ applySettings();
 let last=performance.now(),fpsFrames=0,fpsTime=0,perfTimer=0,fpsAvg=60;
 function loop(now){
   requestAnimationFrame(loop);
-  const dt=clamp((now-last)/1000,0.001,0.1);
+  const dt=clamp((now-last)/1000,0.001,0.05);
   last=now;
   const [kx,kz]=keyVector();
   const [gx,gz,glx,glz]=gamepadVector();
