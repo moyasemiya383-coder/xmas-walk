@@ -1740,7 +1740,19 @@ function updateManual(dt,mx,mz){
   player.z+=(fz*mz+rz*mx)*spd*dt;
   const r2=collide(player.x,player.z,0.5);
   player.x=r2[0];player.z=r2[1];
+  collidePlayerCars();
   player.bob+=len*dt*8;
+}
+function collidePlayerCars(){
+  for(const c of cars){
+    const hx=c.axis==='x'?2.35:1.2,hz=c.axis==='x'?1.2:2.35;
+    const cx=c.g.position.x,cz=c.g.position.z;
+    const dx=player.x-cx,dz=player.z-cz;
+    if(Math.abs(dx)>=hx||Math.abs(dz)>=hz)continue;
+    const ox=hx-Math.abs(dx),oz=hz-Math.abs(dz);
+    if(ox<oz)player.x+=dx>=0?ox:-ox;
+    else player.z+=dz>=0?oz:-oz;
+  }
 }
 
 // ═══════════════════ INPUT ═══════════════════
@@ -1963,6 +1975,7 @@ function loop(now){
   if(!autoMode&&now-lastActivity>CFG.idle*1000)setAuto(true);
   if(autoMode)updateAutoWalk(dt);
   else updateManual(dt,mvx,mvz);
+  if(autoMode)collidePlayerCars();
   camera.position.set(player.x,EYE+Math.sin(player.bob)*0.045,player.z);
   camera.rotation.set(player.pitch,player.yaw,0);
   updateChunks(player.x,player.z,2);
