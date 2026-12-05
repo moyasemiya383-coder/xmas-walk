@@ -336,7 +336,7 @@ function firTree(B,x,z,s,rng,xmas){
   } else if(rng()<0.4){
     helixLights(B,x,z,1.2*s,y*0.7,1.1*s,0.3*s,2,rng);
   }
-  aabb(B,x,z,0.3*s,0.3*s);
+  aabb(B,x,z,1.2*s,1.2*s);
 }
 function decidTree(B,x,z,s,rng){
   push(B.solid,CYL5,0x4a3828,x,1.1*s,z,0,0.13*s,2.2*s,0.13*s);
@@ -345,7 +345,7 @@ function decidTree(B,x,z,s,rng){
     push(B.solid,SPH,i?SNOW_TOP:0xbcc8b8,x+Math.cos(a)*d,(1.9+rng()*1.1)*s,z+Math.sin(a)*d,0,(0.9+rng()*0.5)*s,(0.7+rng()*0.4)*s,(0.9+rng()*0.5)*s);
   }
   if(rng()<0.35) garland(B,x-1.2*s,1.8*s,z,x+1.2*s,1.8*s,z,0.25,0.7,rng,FEST);
-  aabb(B,x,z,0.3*s,0.3*s);
+  aabb(B,x,z,1.1*s,1.1*s);
 }
 function bench(B,x,z,ry,rng){
   push(B.solid,BOX,0x6a4a30,x,0.45,z,ry,1.8,0.08,0.5);
@@ -353,6 +353,8 @@ function bench(B,x,z,ry,rng){
   push(B.solid,BOX,SNOW_TOP,x,0.52,z,ry,1.8,0.06,0.5);
   push(B.solid,BOX,0x3a3a44,x-0.8*Math.cos(ry),0.25,z+0.8*Math.sin(ry),ry,0.08,0.5,0.5);
   push(B.solid,BOX,0x3a3a44,x+0.8*Math.cos(ry),0.25,z-0.8*Math.sin(ry),ry,0.08,0.5,0.5);
+  const l=Math.abs(Math.cos(ry))>0.5;
+  aabb(B,x,z,l?1.0:0.35,l?0.35:1.0);
 }
 function snowman(B,x,z,rng){
   push(B.solid,SPH,0xf0f4ff,x,0.45,z,0,0.45,0.45,0.45);
@@ -362,7 +364,7 @@ function snowman(B,x,z,rng){
   push(B.solid,CYL5,0x2a2a34,x,1.75,z,0,0.24,0.1,0.24);
   push(B.solid,CYL5,0x2a2a34,x,1.95,z,0,0.16,0.24,0.16);
   pt(B,x,1.52,z+0.2,0x222222,0.1); pt(B,x-0.08,1.55,z+0.18,0x222222,0.08);
-  aabb(B,x,z,0.4,0.4);
+  aabb(B,x,z,0.5,0.5);
 }
 function monument(B,x,z,rng){
   push(B.solid,BOX,0x8a8a96,x,0.4,z,0,3.4,0.8,3.4);
@@ -419,7 +421,7 @@ function tent(B,x,z,rng,scale,open){
   garland(B,P[0][0],ph-0.2,P[0][1],P[1][0],ph-0.2,P[1][1],0.1,0.5,rng,FEST);
   garland(B,P[2][0],ph-0.2,P[2][1],P[3][0],ph-0.2,P[3][1],0.1,0.5,rng,FEST);
   pt(B,x,ph+1.5,z,WARM2,1.6);
-  aabb(B,x,z,1.9*s,1.9*s);
+  aabb(B,x,z,2.0*s,2.0*s);
   anchor(B,x,2.6,z);
 }
 function candyCane(B,x,z,rng){
@@ -429,6 +431,7 @@ function candyCane(B,x,z,rng){
   pushE(B.solid,CYL5,0xf2f2f4,x+0.22,1.9,z,0,0,Math.PI/2,0.09,0.46,0.09);
   push(B.solid,CYL5,0xf2f2f4,x+0.44,1.7,z,0,0.09,0.42,0.09);
   push(B.solid,CYL5,0xd43a3a,x+0.44,1.68,z,0,0.096,0.24,0.096);
+  aabb(B,x,z,0.15,0.15);
 }
 function binBox(B,x,z){
   push(B.solid,BOX,0x2e4a38,x,0.5,z,0,0.7,1.0,0.7);
@@ -1348,7 +1351,7 @@ function spawnPedGroup(){
   for(let i=0;i<n;i++){
     const kid=family?rng()<0.5:rng()<0.15;
     const P=makePed(rng,kid);
-    const ped={P,axis,line:line+rand(-0.5,0.5),pos:pos+i*1.1,dir,speed:speed*rand2(rng,0.9,1.1),t:rng()*10,node:0,wob:rng()*10,roam,kid};
+    const ped={P,axis,line:line+rand(-0.5,0.5),pos:pos+i*1.1,dir,speed:speed*rand2(rng,0.9,1.1),t:rng()*10,node:0,wob:rng()*10,roam,kid,off:0,slow:1};
     ped.node=nextSVal(ped.pos,ped.dir)??ped.pos+ped.dir*20;
     scene.add(P.g);
     peds.push(ped);
@@ -1357,6 +1360,46 @@ function spawnPedGroup(){
 function pedPush(p,px,pz){
   if(p.axis==='z'){p.line+=px*0.3;p.pos+=pz;p.P.g.position.x+=px*0.3;p.P.g.position.z+=pz;}
   else{p.pos+=px;p.line+=pz*0.3;p.P.g.position.x+=px;p.P.g.position.z+=pz*0.3;}
+}
+function pedCorridor(px,pz,axis,dir){
+  const latIsX=axis==='z';
+  const fx=latIsX?0:dir,fz=latIsX?dir:0;
+  const lc=latIsX?px:pz;
+  let bestD=1e9,bl1=0,bl2=0;
+  const scan=(x1,z1,x2,z2)=>{
+    let dE,dX,l1,l2;
+    if(latIsX){dE=fz>0?z1-pz:pz-z2;dX=fz>0?z2-pz:pz-z1;l1=x1;l2=x2;}
+    else{dE=fx>0?x1-px:px-x2;dX=fx>0?x2-px:px-x1;l1=z1;l2=z2;}
+    if(dX<-0.25||dE>3.4)return;
+    if(l2<lc-0.55||l1>lc+0.55)return;
+    const d=Math.max(dE,0);
+    if(d<bestD){bestD=d;bl1=l1;bl2=l2;}
+  };
+  const cgx=Math.floor(px/5),cgz=Math.floor(pz/5);
+  for(let ix=cgx-1;ix<=cgx+1;ix++)for(let iz=cgz-1;iz<=cgz+1;iz++){
+    const s=obstGrid.get(ix+'_'+iz);
+    if(s)for(const b of s)scan(b.x1,b.z1,b.x2,b.z2);
+  }
+  for(const c of cars){
+    const cx=c.g.position.x,cz=c.g.position.z;
+    if(Math.abs(cx-px)>9||Math.abs(cz-pz)>9)continue;
+    const hx=c.axis==='x'?1.3:2.45,hz=c.axis==='x'?2.45:1.3;
+    scan(cx-hx,cz-hz,cx+hx,cz+hz);
+  }
+  return bestD===1e9?null:{d:bestD,l1:bl1,l2:bl2};
+}
+function pedAvoid(p,dt){
+  const g=p.P.g.position;
+  const hit=pedCorridor(g.x,g.z,p.axis,p.dir);
+  if(hit){
+    const lc=p.axis==='z'?g.x:g.z;
+    const tgt=Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?hit.l1-0.6:hit.l2+0.6;
+    p.off=clamp((p.off||0)+clamp(tgt-lc,-1,1)*dt*2.4,-3.2,3.2);
+    p.slow=hit.d<1.15?0.3:1;
+  }else{
+    p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
+    p.slow=1;
+  }
 }
 function pedObstaclePush(p){
   const g=p.P.g.position;
@@ -1375,7 +1418,8 @@ function updatePeds(dt){
   const now=performance.now();
   for(let i=peds.length-1;i>=0;i--){
     const p=peds[i];
-    p.pos+=p.dir*p.speed*dt;
+    pedAvoid(p,dt);
+    p.pos+=p.dir*p.speed*dt*(p.slow||1);
     if(p.roam){
       const c=p.axis==='z'?p.roam.z:p.roam.x;
       if(p.dir>0&&p.pos>c+p.roam.r)p.dir=-1;
@@ -1390,7 +1434,7 @@ function updatePeds(dt){
       }
       p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
     }
-    const w=Math.sin(p.wob+performance.now()*0.001)*0.4;
+    const w=Math.sin(p.wob+performance.now()*0.001)*0.4+(p.off||0);
     if(p.axis==='z'){p.P.g.position.set(p.line+w,0,p.pos);p.P.g.rotation.y=p.dir>0?0:Math.PI;}
     else{p.P.g.position.set(p.pos,0,p.line+w);p.P.g.rotation.y=p.dir>0?Math.PI/2:-Math.PI/2;}
     pedObstaclePush(p);
@@ -1433,7 +1477,7 @@ function updatePeds(dt){
     }
   }
   for(const c of cars){
-    const hx=c.axis==='x'?2.4:1.2,hz=c.axis==='x'?1.2:2.4;
+    const hx=c.axis==='x'?1.25:2.4,hz=c.axis==='x'?2.4:1.25;
     const cx0=c.g.position.x,cz0=c.g.position.z;
     for(const p of peds){
       const dx=p.P.g.position.x-cx0,dz=p.P.g.position.z-cz0;
@@ -1505,6 +1549,20 @@ function buildCarMesh(rng){
   g.add(new THREE.Points(hg,MAT_SKY_PTS));
   return g;
 }
+function isRoadSeg(axis,k,seg){
+  if(axis==='x'?isPedX(k,seg):isPedZ(k,seg))return false;
+  if(k%2===0){
+    if(axis==='x'){ if(regionType(k/2,Math.floor(seg/2)))return false; }
+    else{ if(regionType(Math.floor(seg/2),k/2))return false; }
+  }
+  return true;
+}
+function roadEndDist(c){
+  const seg=Math.floor((c.pos+22)/CELL);
+  const sg=seg+(c.dir>0?1:-1);
+  if(!isRoadSeg(c.axis,c.k,sg))return Math.abs((c.dir>0?sg*CELL-22:sg*CELL+22)-c.pos);
+  return Infinity;
+}
 function respawnCar(c,near){
   const rng=Math.random;
   c.axis=rng()<0.5?'x':'z';
@@ -1515,16 +1573,20 @@ function respawnCar(c,near){
   c.pos=along;
   c.speed=rand2(rng,3.5,6);
   c.v=c.speed;
-  if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.dir>0?0:Math.PI;}
-  else{c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);c.g.rotation.y=c.dir>0?Math.PI/2:-Math.PI/2;}
+  c.stuck=0;c.uT=0;c.revT=0;
   let guard=0;
-  while(guard++<5){
+  while(guard++<12){
     const seg=Math.floor((c.pos+22)/CELL);
-    if(!(c.axis==='x'?isPedX(c.k,seg):isPedZ(c.k,seg)))break;
-    c.k+=c.dir>0?1:-1;
-    if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.dir>0?0:Math.PI;}
-    else{c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);c.g.rotation.y=c.dir>0?Math.PI/2:-Math.PI/2;}
+    const bad=!isRoadSeg(c.axis,c.k,seg)||cars.some(o=>o!==c&&o.axis===c.axis&&o.k===c.k&&Math.abs(o.pos-c.pos)<9);
+    if(!bad)break;
+    c.pos+=c.dir*rand2(rng,7,15);
+    if(guard%4===3)c.k+=c.dir>0?1:-1;
+    if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115)c.pos=player[c.axis==='x'?'z':'x']-c.dir*rand2(rng,50,95);
   }
+  const tr=c.axis==='x'?(c.dir>0?0:Math.PI):(c.dir>0?Math.PI/2:-Math.PI/2);
+  c.ry=tr;
+  if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.ry;}
+  else{c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);c.g.rotation.y=c.ry;}
 }
 function updateCars(dt){
   while(cars.length<CAR_TARGET){
@@ -1534,29 +1596,92 @@ function updateCars(dt){
     cars.push(c);
   }
   for(const c of cars){
-    const fx=c.axis==='x'?c.dir:0,fz=c.axis==='x'?0:c.dir;
     const cx0=c.g.position.x,cz0=c.g.position.z;
-    let blocked=false;
+    let aPed=Infinity,aCar=Infinity,aRoad=Infinity,perpBlock=false;
     for(const p of peds){
       const dx=p.P.g.position.x-cx0,dz=p.P.g.position.z-cz0;
-      const along=dx*fx+dz*fz;
-      if(along>0.5&&along<11&&Math.abs(dx*fz-dz*fx)<2.6){blocked=true;break;}
+      const a=(c.axis==='x'?dz:dx)*c.dir,w=c.axis==='x'?dx:dz;
+      if(a>-4.5&&a<20&&Math.abs(w)<2.4&&a<aPed)aPed=a;
     }
-    if(!blocked){
-      const dx=player.x-cx0,dz=player.z-cz0,along=dx*fx+dz*fz;
-      if(along>0.5&&along<11&&Math.abs(dx*fz-dz*fx)<2.6)blocked=true;
+    {
+      const dx=player.x-cx0,dz=player.z-cz0;
+      const a=(c.axis==='x'?dz:dx)*c.dir,w=c.axis==='x'?dx:dz;
+      if(a>-4.5&&a<20&&Math.abs(w)<3.2)aPed=Math.min(aPed,a);
     }
-    if(!blocked)for(const o of cars){
+    let blockerO=null;
+    for(const o of cars){
       if(o===c)continue;
       const dx=o.g.position.x-cx0,dz=o.g.position.z-cz0;
-      const along=dx*fx+dz*fz;
-      if(along>0.5&&along<10&&Math.abs(dx*fz-dz*fx)<2.2){blocked=true;break;}
+      const a=(c.axis==='x'?dz:dx)*c.dir,w=c.axis==='x'?dx:dz;
+      if(o.axis===c.axis){
+        if(a>-4.7&&a<20&&Math.abs(w)<2.4&&a<aCar){aCar=a;blockerO=o;}
+      }else{
+        if(a>-3&&a<14&&Math.abs(w)<2.4){perpBlock=true;if(a-3.5<aCar)aCar=a-3.5;}
+        const myCross=c.axis==='x'?(o.k*CELL+22-cz0)*c.dir:(o.k*CELL+22-cx0)*c.dir;
+        const oCross=c.axis==='x'?(c.k*CELL+22-o.g.position.z)*o.dir:(c.k*CELL+22-o.g.position.x)*o.dir;
+        if(myCross>1&&myCross<14&&oCross>0.5&&oCross<14&&o.v>0.5&&(oCross<myCross-0.5||(Math.abs(oCross-myCross)<=0.5&&cars.indexOf(c)>cars.indexOf(o)))){
+          if(myCross-2<aCar)aCar=myCross-2;
+        }
+      }
     }
-    c.v=lerp(c.v,blocked?0:c.speed,dt*(blocked?4:1.2));
+    const reD=roadEndDist(c);
+    if(reD<20)aRoad=reD-2.4;
+    let aStatic=Infinity;
+    {
+      const latC=c.k*CELL+22+c.lane;
+      const gc1=Math.floor((latC-1.4)/5),gc2=Math.floor((latC+1.4)/5);
+      for(let s=0;s<5;s++){
+        const along=c.pos+c.dir*5*s;
+        if(c.axis==='x'){
+          const gz=Math.floor(along/5);
+          for(let gx=gc1;gx<=gc2;gx++){
+            const cell=obstGrid.get(gx+'_'+gz);
+            if(!cell)continue;
+            for(const b of cell){
+              if(b.x2<latC-1.25||b.x1>latC+1.25)continue;
+              const dE=c.dir>0?b.z1-c.pos:c.pos-b.z2;
+              if(dE>0.4&&dE<aStatic)aStatic=dE;
+            }
+          }
+        }else{
+          const gx=Math.floor(along/5);
+          for(let gz=gc1;gz<=gc2;gz++){
+            const cell=obstGrid.get(gx+'_'+gz);
+            if(!cell)continue;
+            for(const b of cell){
+              if(b.z2<latC-1.25||b.z1>latC+1.25)continue;
+              const dE=c.dir>0?b.x1-c.pos:c.pos-b.x2;
+              if(dE>0.4&&dE<aStatic)aStatic=dE;
+            }
+          }
+        }
+      }
+    }
+    let target=Math.min((aPed-3.2)*1.5,(aCar-5.8)*4.0,(aStatic-3.2)*3.0,(aRoad-3.4)*1.5,c.speed);
+    target=clamp(target,0,c.speed);
+    if(perpBlock&&c.v<0.5){
+      c.stuck+=dt;
+      if(c.stuck>4&&aPed>4&&aRoad>6)target=Math.max(target,1.0);
+    } else c.stuck=0;
+    if(aRoad<6&&c.v<0.3){
+      c.uT+=dt;
+      if(c.uT>1.2){c.dir=-c.dir;c.uT=0;}
+    } else c.uT=0;
+    if(blockerO&&blockerO.v<0.3&&aCar>0.5&&aCar<4.5&&c.v<0.5)c.revT=(c.revT||0)+dt;
+    else if(aPed<3.2&&aPed>-1&&c.v<0.5)c.revT=(c.revT||0)+dt;
+    else if(!blockerO||aCar>=5.6)c.revT=0;
+    if(c.revT>0.5)target=Math.min(target,-1.4);
+    c.v=lerp(c.v,target,dt*(target<c.v?(aPed<6?12:3.5):1.2));
+    if(aPed<6)c.v=Math.min(c.v,Math.sqrt(Math.max(0,aPed-3.2)*16));
+    if(aPed<0)c.v=Math.max(c.v,-Math.sqrt(Math.max(0,aPed+2.4)*16));
     c.pos+=c.dir*c.v*dt;
     if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115){respawnCar(c,false);continue;}
+    c.lane=lerp(c.lane,c.dir>0?-3.6:3.6,Math.min(1,dt*1.5));
+    const tr=c.axis==='x'?(c.dir>0?0:Math.PI):(c.dir>0?Math.PI/2:-Math.PI/2);
+    c.ry=lerpAngle(c.ry===undefined?tr:c.ry,tr,Math.min(1,dt*4));
     if(c.axis==='x') c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);
     else c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);
+    c.g.rotation.y=c.ry;
   }
 }
 
@@ -1671,7 +1796,17 @@ function setAuto(on){
 }
 function updateAutoWalk(dt){
   const spd=CFG.moveSpeed*0.5;
-  autoWalk.pos+=autoWalk.dir*spd*dt;
+  const hit=pedCorridor(player.x,player.z,autoWalk.axis,autoWalk.dir);
+  if(hit){
+    const lc=autoWalk.axis==='z'?player.x:player.z;
+    const tgt=Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?hit.l1-0.65:hit.l2+0.65;
+    autoWalk.off=clamp((autoWalk.off||0)+clamp(tgt-lc,-1,1)*dt*2.0,-3.2,3.2);
+    autoWalk.slow=hit.d<1.2?0.3:1;
+  }else{
+    autoWalk.off=lerp(autoWalk.off||0,0,Math.min(1,dt*2));
+    autoWalk.slow=1;
+  }
+  autoWalk.pos+=autoWalk.dir*spd*dt*(autoWalk.slow||1);
   if(autoWalk.dir*(autoWalk.pos-autoWalk.node)>0){
     if(Math.random()<0.45){
       const tmp=autoWalk.line;
@@ -1683,7 +1818,7 @@ function updateAutoWalk(dt){
     }
     autoWalk.node=nextSVal(autoWalk.pos,autoWalk.dir)??autoWalk.pos+autoWalk.dir*20;
   }
-  const w=Math.sin(performance.now()*0.0011)*0.5;
+  const w=Math.sin(performance.now()*0.0011)*0.5+(autoWalk.off||0);
   if(autoWalk.axis==='z'){player.x=autoWalk.line+w;player.z=autoWalk.pos;}
   else{player.x=autoWalk.pos;player.z=autoWalk.line+w;}
   const ty=autoWalk.axis==='z'?(autoWalk.dir>0?Math.PI:0):(autoWalk.dir>0?-Math.PI/2:Math.PI/2);
@@ -1740,7 +1875,19 @@ function updateManual(dt,mx,mz){
   player.z+=(fz*mz+rz*mx)*spd*dt;
   const r2=collide(player.x,player.z,0.5);
   player.x=r2[0];player.z=r2[1];
+  collidePlayerCars();
   player.bob+=len*dt*8;
+}
+function collidePlayerCars(){
+  for(const c of cars){
+    const hx=c.axis==='x'?1.25:2.4,hz=c.axis==='x'?2.4:1.25;
+    const cx=c.g.position.x,cz=c.g.position.z;
+    const dx=player.x-cx,dz=player.z-cz;
+    if(Math.abs(dx)>=hx||Math.abs(dz)>=hz)continue;
+    const ox=hx-Math.abs(dx),oz=hz-Math.abs(dz);
+    if(ox<oz)player.x+=dx>=0?ox:-ox;
+    else player.z+=dz>=0?oz:-oz;
+  }
 }
 
 // ═══════════════════ INPUT ═══════════════════
@@ -1963,6 +2110,7 @@ function loop(now){
   if(!autoMode&&now-lastActivity>CFG.idle*1000)setAuto(true);
   if(autoMode)updateAutoWalk(dt);
   else updateManual(dt,mvx,mvz);
+  if(autoMode)collidePlayerCars();
   camera.position.set(player.x,EYE+Math.sin(player.bob)*0.045,player.z);
   camera.rotation.set(player.pitch,player.yaw,0);
   updateChunks(player.x,player.z,2);
