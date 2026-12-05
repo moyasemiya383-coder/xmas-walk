@@ -1436,7 +1436,7 @@ function updatePeds(dt){
     }
   }
   for(const c of cars){
-    const hx=c.axis==='x'?2.4:1.2,hz=c.axis==='x'?1.2:2.4;
+    const hx=c.axis==='x'?1.25:2.4,hz=c.axis==='x'?2.4:1.25;
     const cx0=c.g.position.x,cz0=c.g.position.z;
     for(const p of peds){
       const dx=p.P.g.position.x-cx0,dz=p.P.g.position.z-cz0;
@@ -1508,6 +1508,20 @@ function buildCarMesh(rng){
   g.add(new THREE.Points(hg,MAT_SKY_PTS));
   return g;
 }
+function isRoadSeg(axis,k,seg){
+  if(axis==='x'?isPedX(k,seg):isPedZ(k,seg))return false;
+  if(k%2===0){
+    if(axis==='x'){ if(regionType(k/2,Math.floor(seg/2)))return false; }
+    else{ if(regionType(Math.floor(seg/2),k/2))return false; }
+  }
+  return true;
+}
+function roadEndDist(c){
+  const seg=Math.floor((c.pos+22)/CELL);
+  const sg=seg+(c.dir>0?1:-1);
+  if(!isRoadSeg(c.axis,c.k,sg))return Math.abs((c.dir>0?sg*CELL-22:sg*CELL+22)-c.pos);
+  return Infinity;
+}
 function respawnCar(c,near){
   const rng=Math.random;
   c.axis=rng()<0.5?'x':'z';
@@ -1518,16 +1532,20 @@ function respawnCar(c,near){
   c.pos=along;
   c.speed=rand2(rng,3.5,6);
   c.v=c.speed;
-  if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.dir>0?0:Math.PI;}
-  else{c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);c.g.rotation.y=c.dir>0?Math.PI/2:-Math.PI/2;}
+  c.stuck=0;c.uT=0;
   let guard=0;
-  while(guard++<5){
+  while(guard++<12){
     const seg=Math.floor((c.pos+22)/CELL);
-    if(!(c.axis==='x'?isPedX(c.k,seg):isPedZ(c.k,seg)))break;
-    c.k+=c.dir>0?1:-1;
-    if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.dir>0?0:Math.PI;}
-    else{c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);c.g.rotation.y=c.dir>0?Math.PI/2:-Math.PI/2;}
+    const bad=!isRoadSeg(c.axis,c.k,seg)||cars.some(o=>o!==c&&o.axis===c.axis&&o.k===c.k&&Math.abs(o.pos-c.pos)<9);
+    if(!bad)break;
+    c.pos+=c.dir*rand2(rng,7,15);
+    if(guard%4===3)c.k+=c.dir>0?1:-1;
+    if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115)c.pos=player[c.axis==='x'?'z':'x']-c.dir*rand2(rng,50,95);
   }
+  const tr=c.axis==='x'?(c.dir>0?0:Math.PI):(c.dir>0?Math.PI/2:-Math.PI/2);
+  c.ry=tr;
+  if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.ry;}
+  else{c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);c.g.rotation.y=c.ry;}
 }
 function updateCars(dt){
   while(cars.length<CAR_TARGET){
@@ -1537,29 +1555,54 @@ function updateCars(dt){
     cars.push(c);
   }
   for(const c of cars){
-    const fx=c.axis==='x'?c.dir:0,fz=c.axis==='x'?0:c.dir;
     const cx0=c.g.position.x,cz0=c.g.position.z;
-    let blocked=false;
+    let aPed=Infinity,aCar=Infinity,aRoad=Infinity,perpBlock=false;
     for(const p of peds){
       const dx=p.P.g.position.x-cx0,dz=p.P.g.position.z-cz0;
-      const along=dx*fx+dz*fz;
-      if(along>0.5&&along<11&&Math.abs(dx*fz-dz*fx)<2.6){blocked=true;break;}
+      const a=(c.axis==='x'?dz:dx)*c.dir,w=c.axis==='x'?dx:dz;
+      if(a>-4.5&&a<20&&Math.abs(w)<2.4&&a<aPed)aPed=a;
     }
-    if(!blocked){
-      const dx=player.x-cx0,dz=player.z-cz0,along=dx*fx+dz*fz;
-      if(along>0.5&&along<11&&Math.abs(dx*fz-dz*fx)<2.6)blocked=true;
+    {
+      const dx=player.x-cx0,dz=player.z-cz0;
+      const a=(c.axis==='x'?dz:dx)*c.dir,w=c.axis==='x'?dx:dz;
+      if(a>-4.5&&a<20&&Math.abs(w)<2.4)aPed=Math.min(aPed,a);
     }
-    if(!blocked)for(const o of cars){
+    for(const o of cars){
       if(o===c)continue;
       const dx=o.g.position.x-cx0,dz=o.g.position.z-cz0;
-      const along=dx*fx+dz*fz;
-      if(along>0.5&&along<10&&Math.abs(dx*fz-dz*fx)<2.2){blocked=true;break;}
+      const a=(c.axis==='x'?dz:dx)*c.dir,w=c.axis==='x'?dx:dz;
+      if(o.axis===c.axis){
+        if(a>-4.7&&a<20&&Math.abs(w)<2.4&&a<aCar)aCar=a;
+      }else{
+        if(a>-3&&a<14&&Math.abs(w)<2.4){perpBlock=true;if(a-3.5<aCar)aCar=a-3.5;}
+        const myCross=c.axis==='x'?(o.k*CELL+22-cz0)*c.dir:(o.k*CELL+22-cx0)*c.dir;
+        const oCross=c.axis==='x'?(c.k*CELL+22-o.g.position.z)*o.dir:(c.k*CELL+22-o.g.position.x)*o.dir;
+        if(myCross>1&&myCross<14&&oCross>0.5&&oCross<14&&o.v>0.5&&(oCross<myCross-0.5||(Math.abs(oCross-myCross)<=0.5&&cars.indexOf(c)>cars.indexOf(o)))){
+          if(myCross-2<aCar)aCar=myCross-2;
+        }
+      }
     }
-    c.v=lerp(c.v,blocked?0:c.speed,dt*(blocked?4:1.2));
+    const reD=roadEndDist(c);
+    if(reD<20)aRoad=reD-2.4;
+    let target=Math.min((aPed-3.2)*1.5,(aCar-5.8)*4.0,(aRoad-3.4)*1.5,c.speed);
+    target=clamp(target,0,c.speed);
+    if(perpBlock&&c.v<0.5){
+      c.stuck+=dt;
+      if(c.stuck>4&&aPed>4&&aRoad>6)target=Math.max(target,1.0);
+    } else c.stuck=0;
+    if(aRoad<6&&c.v<0.3){
+      c.uT+=dt;
+      if(c.uT>1.2){c.dir=-c.dir;c.uT=0;}
+    } else c.uT=0;
+    c.v=lerp(c.v,target,dt*(target<c.v?3.5:1.2));
     c.pos+=c.dir*c.v*dt;
     if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115){respawnCar(c,false);continue;}
+    c.lane=lerp(c.lane,c.dir>0?-3.6:3.6,Math.min(1,dt*1.5));
+    const tr=c.axis==='x'?(c.dir>0?0:Math.PI):(c.dir>0?Math.PI/2:-Math.PI/2);
+    c.ry=lerpAngle(c.ry===undefined?tr:c.ry,tr,Math.min(1,dt*4));
     if(c.axis==='x') c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);
     else c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);
+    c.g.rotation.y=c.ry;
   }
 }
 
@@ -1748,7 +1791,7 @@ function updateManual(dt,mx,mz){
 }
 function collidePlayerCars(){
   for(const c of cars){
-    const hx=c.axis==='x'?2.35:1.2,hz=c.axis==='x'?1.2:2.35;
+    const hx=c.axis==='x'?1.25:2.4,hz=c.axis==='x'?2.4:1.25;
     const cx=c.g.position.x,cz=c.g.position.z;
     const dx=player.x-cx,dz=player.z-cz;
     if(Math.abs(dx)>=hx||Math.abs(dz)>=hz)continue;
