@@ -1366,15 +1366,15 @@ function pedCorridor(px,pz,axis,dir){
   const latIsX=axis==='z';
   const fx=latIsX?0:dir,fz=latIsX?dir:0;
   const lc=latIsX?px:pz;
-  let bestD=1e9,bl1=0,bl2=0;
-  const scan=(x1,z1,x2,z2)=>{
+  let bestD=1e9,bl1=0,bl2=0,bcar=false;
+  const scan=(x1,z1,x2,z2,isCar)=>{
     let dE,dX,l1,l2;
     if(latIsX){dE=fz>0?z1-pz:pz-z2;dX=fz>0?z2-pz:pz-z1;l1=x1;l2=x2;}
     else{dE=fx>0?x1-px:px-x2;dX=fx>0?x2-px:px-x1;l1=z1;l2=z2;}
     if(dX<-0.25||dE>3.4)return;
     if(l2<lc-0.55||l1>lc+0.55)return;
     const d=Math.max(dE,0);
-    if(d<bestD){bestD=d;bl1=l1;bl2=l2;}
+    if(d<bestD){bestD=d;bl1=l1;bl2=l2;bcar=!!isCar;}
   };
   const cgx=Math.floor(px/5),cgz=Math.floor(pz/5);
   for(let ix=cgx-1;ix<=cgx+1;ix++)for(let iz=cgz-1;iz<=cgz+1;iz++){
@@ -1385,14 +1385,20 @@ function pedCorridor(px,pz,axis,dir){
     const cx=c.g.position.x,cz=c.g.position.z;
     if(Math.abs(cx-px)>9||Math.abs(cz-pz)>9)continue;
     const hx=c.axis==='x'?1.3:2.45,hz=c.axis==='x'?2.45:1.3;
-    scan(cx-hx,cz-hz,cx+hx,cz+hz);
+    scan(cx-hx,cz-hz,cx+hx,cz+hz,true);
   }
-  return bestD===1e9?null:{d:bestD,l1:bl1,l2:bl2};
+  return bestD===1e9?null:{d:bestD,l1:bl1,l2:bl2,car:bcar};
 }
 function pedAvoid(p,dt){
   const g=p.P.g.position;
   const hit=pedCorridor(g.x,g.z,p.axis,p.dir);
   if(hit){
+    if(hit.car&&hit.d<3.0){
+      p.back=0.7;
+      p.slow=0;
+      p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
+      return;
+    }
     const lc=p.axis==='z'?g.x:g.z;
     const tgt=Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?hit.l1-0.6:hit.l2+0.6;
     p.off=clamp((p.off||0)+clamp(tgt-lc,-1,1)*dt*2.4,-3.2,3.2);
@@ -1420,7 +1426,9 @@ function updatePeds(dt){
   for(let i=peds.length-1;i>=0;i--){
     const p=peds[i];
     pedAvoid(p,dt);
-    p.pos+=p.dir*p.speed*dt*(p.slow||1);
+    let adv=p.dir*p.speed*dt*(p.slow??1);
+    if(p.back>0){p.back-=dt;adv=-p.dir*p.speed*0.6*dt;}
+    p.pos+=adv;
     if(p.roam){
       const c=p.axis==='z'?p.roam.z:p.roam.x;
       if(p.dir>0&&p.pos>c+p.roam.r)p.dir=-1;
@@ -1620,7 +1628,7 @@ function updateCars(dt){
       if(o.axis===c.axis){
         if(a>-4.7&&a<20&&Math.abs(w)<2.4&&a<aCar){aCar=a;blockerO=o;}
       }else{
-        if(a>-3&&a<14&&Math.abs(w)<2.9){perpBlock=true;if(a-3.5<aCar)aCar=a-3.5;}
+        if(a>-3&&a<14&&Math.abs(w)<2.9){perpBlock=true;if(a-4.5<aCar)aCar=a-4.5;}
         const myCross=c.axis==='x'?(o.k*CELL+22-cz0)*c.dir:(o.k*CELL+22-cx0)*c.dir;
         const oCross=c.axis==='x'?(c.k*CELL+22-o.g.position.z)*o.dir:(c.k*CELL+22-o.g.position.x)*o.dir;
         if(myCross>1&&myCross<14&&oCross>0.5&&oCross<14&&o.v>0.5&&(oCross<myCross-0.5||(Math.abs(oCross-myCross)<=0.5&&cars.indexOf(c)>cars.indexOf(o)))){
@@ -1661,7 +1669,7 @@ function updateCars(dt){
         }
       }
     }
-    let target=Math.min((aPed-3.2)*1.5,(aCar-5.8)*4.0,(aStatic-3.2)*3.0,(aRoad-3.4)*1.5,c.speed);
+    let target=Math.min((aPed-5.0)*1.5,(aCar-8.0)*4.0,(aStatic-4.5)*3.0,(aRoad-4.4)*1.5,c.speed);
     target=clamp(target,0,c.speed);
     if(perpBlock&&c.v<0.5){
       c.stuck+=dt;
@@ -1672,7 +1680,7 @@ function updateCars(dt){
       if(c.uT>1.2){c.dir=-c.dir;c.uT=0;}
     } else c.uT=0;
     if(blockerO&&blockerO.v<0.3&&aCar>0.5&&aCar<4.5&&c.v<0.5)c.revT=(c.revT||0)+dt;
-    else if(aPed<3.2&&aPed>-1&&c.v<0.5)c.revT=(c.revT||0)+dt;
+    else if(aPed<4.6&&aPed>-1&&c.v<0.5)c.revT=(c.revT||0)+dt;
     else if(perpBlock&&c.v<0.5&&c.stuck>1.5)c.revT=(c.revT||0)+dt;
     else if(!blockerO||aCar>=5.6)c.revT=0;
     if(touch){c.v=Math.min(c.v,0);c.revT=Math.max(c.revT||0,0.6);}
