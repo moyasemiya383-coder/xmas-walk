@@ -1,7 +1,7 @@
 name: Deploy Christmas Walk to GitHub Pages
 on:
   push:
-    branches: [main, vibe/ped-player-car-collisions-23dce7]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
