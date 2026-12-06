@@ -277,7 +277,41 @@ function isPedZ(k,xs){
 }
 
 // ═══════════════════ BUILDER CONTEXT ═══════════════════
-function newB(){return {solid:[],emi:[],pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[]};}
+function newB(){return {solid:[],emi:[],pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
+// ёлки не должны перекрывать фонари: trees=[x,z,r] (радиус кроны), anchors=[x,y,z] (фонари y<5)
+function treeBlockedByLamps(B,x,z,rad){
+  const rr=rad+0.9;
+  for(let i=0;i<B.anchors.length;i+=3){
+    if(B.anchors[i+1]>5)continue;
+    const dx=B.anchors[i]-x,dz=B.anchors[i+2]-z;
+    if(dx*dx+dz*dz<rr*rr)return true;
+  }
+  return false;
+}
+function lampBlockedByTrees(B,x,z){
+  for(let i=0;i<B.trees.length;i+=3){
+    const dx=B.trees[i]-x,dz=B.trees[i+1]-z;
+    const rr=B.trees[i+2]+0.9;
+    if(dx*dx+dz*dz<rr*rr)return true;
+  }
+  return false;
+}
+function lampShift(B,x,z){
+  for(const o of[[2,0],[-2,0],[0,2],[0,-2],[4,0],[-4,0],[0,4],[0,-4]])
+    if(!lampBlockedByTrees(B,x+o[0],z+o[1]))return[x+o[0],z+o[1]];
+  return null;
+}
+function smallLamp(B,x,z){
+  if(lampBlockedByTrees(B,x,z)){
+    const s=lampShift(B,x,z);
+    if(!s)return;
+    x=s[0];z=s[1];
+  }
+  push(B.solid,CYL5,0x2a3a30,x,1.4,z,0,0.07,2.8,0.07);
+  push(B.emi,SPH,WARM,x,2.9,z,0,0.14,0.14,0.14);
+  pt(B,x,3.0,z,WARM,2.7);
+  anchor(B,x,2.8,z);
+}
 function regSpot(B,x,z,kind,hx,hz){
   B.spots.push({x,z,k:kind,r:Math.max(1.6,Math.hypot(hx||0.6,hz||0.6)+0.6)});
 }
@@ -313,6 +347,11 @@ function helixLights(B,cx,cz,y0,y1,r0,r1,turns,rng){
 
 // ═══════════════════ PROPS ═══════════════════
 function lampPost(B,x,z,rng){
+  if(lampBlockedByTrees(B,x,z)){
+    const s=lampShift(B,x,z);
+    if(!s)return;
+    x=s[0];z=s[1];
+  }
   push(B.solid,CYL5,0x2a3a30,x,1.9,z,0,0.09,3.8,0.09);
   push(B.solid,CYL5,0x2a3a30,x,3.8,z,0,0.22,0.18,0.22);
   push(B.emi,SPH,WARM,x,3.85,z,0,0.16,0.16,0.16);
@@ -324,6 +363,8 @@ function lampPost(B,x,z,rng){
   for(let i=0;i<4;i++) pt(B,x,1.2+i*0.6,z+0.12,pick(FEST,rng),0.22);
 }
 function firTree(B,x,z,s,rng,xmas){
+  const cr=1.55*s;
+  if(treeBlockedByLamps(B,x,z,cr))return;
   push(B.solid,CYL5,0x4a3020,x,0.7*s,z,0,0.16*s,1.4*s,0.16*s);
   let y=1.1*s;
   const tiers=3+Math.floor(rng()*2);
@@ -340,8 +381,11 @@ function firTree(B,x,z,s,rng,xmas){
     helixLights(B,x,z,1.2*s,y*0.7,1.1*s,0.3*s,2,rng);
   }
   aabb(B,x,z,1.2*s,1.2*s);
+  B.trees.push(x,z,cr);
 }
 function decidTree(B,x,z,s,rng){
+  const cr=1.5*s;
+  if(treeBlockedByLamps(B,x,z,cr))return;
   push(B.solid,CYL5,0x4a3828,x,1.1*s,z,0,0.13*s,2.2*s,0.13*s);
   for(let i=0;i<3;i++){
     const a=rng()*TAU, d=rng()*0.7*s;
@@ -349,6 +393,7 @@ function decidTree(B,x,z,s,rng){
   }
   if(rng()<0.35) garland(B,x-1.2*s,1.8*s,z,x+1.2*s,1.8*s,z,0.25,0.7,rng,FEST);
   aabb(B,x,z,1.1*s,1.1*s);
+  B.trees.push(x,z,cr);
 }
 function bench(B,x,z,ry,rng){
   push(B.solid,BOX,0x6a4a30,x,0.45,z,ry,1.8,0.08,0.5);
@@ -761,19 +806,15 @@ function buildPark(B,ox,oz,rng){
     bench(B,bx,bz,Math.round(rng()*4)*Math.PI/2,rng);
     placed.push([bx,bz]);
   }
-  for(let i=0;i<4;i++){
-    const a=i/4*TAU+0.4;
-    const lx=ox+Math.cos(a)*3.4, lz=oz+Math.sin(a)*3.4;
-    push(B.solid,CYL5,0x2a3a30,lx,1.4,lz,0,0.07,2.8,0.07);
-    push(B.emi,SPH,WARM,lx,2.9,lz,0,0.14,0.14,0.14);
-    pt(B,lx,3.0,lz,WARM,2.7);
-    anchor(B,lx,2.8,lz);
-  }
   const c=rng();
   if(c<0.3) monument(B,ox,oz,rng);
   else if(c<0.5) gazebo(B,ox,oz,rng);
   else if(c<0.72){ firTree(B,ox,oz,1.9,rng,true); }
   else fountain(B,ox,oz,rng);
+  for(let i=0;i<4;i++){
+    const a=i/4*TAU+0.4;
+    smallLamp(B,ox+Math.cos(a)*3.4,oz+Math.sin(a)*3.4);
+  }
   // гирлянды между деревьями + лучи от центра к фонарям
   for(let i=0;i<3;i++){
     const a1=rng()*TAU,a2=rng()*TAU,r1=5+rng()*4,r2=5+rng()*4;
@@ -943,11 +984,7 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
     garland(B,ox+Math.cos(a1)*r1,3.6,oz+Math.sin(a1)*r1,ox+Math.cos(a2)*r2,3.6,oz+Math.sin(a2)*r2,1.3,0.8,rng,FEST);
   }
   for(let i=0;i<3;i++){
-    const lx=ox+rand2(rng,-9,9), lz=oz+rand2(rng,-9,9);
-    push(B.solid,CYL5,0x2a3a30,lx,1.4,lz,0,0.07,2.8,0.07);
-    push(B.emi,SPH,WARM,lx,2.9,lz,0,0.14,0.14,0.14);
-    pt(B,lx,3.0,lz,WARM,2.7);
-    anchor(B,lx,2.8,lz);
+    smallLamp(B,ox+rand2(rng,-9,9),oz+rand2(rng,-9,9));
   }
 }
 
@@ -1319,11 +1356,23 @@ function poiPick(rng){
   for(const b of bag){r-=b[2];if(r<=0)return b;}
   return bag[0];
 }
+// точка считается видимой, если близко к игроку или внутри горизонтального конуса камеры
+function pedSpawnVisible(x,z){
+  const dx=x-player.x,dz=z-player.z,d2=dx*dx+dz*dz;
+  if(d2<26*26)return true;
+  if(d2>86*86)return false;
+  const d=Math.sqrt(d2);
+  const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+  const half=Math.atan(Math.tan(0.541)*camera.aspect)+0.15;
+  return (dx*fx+dz*fz)/d>Math.cos(half);
+}
 function spawnPedGroup(){
   const rng=Math.random;
-  const poi=rng()<0.45?poiPick(rng):null;
-  let axis,line,pos,roam=null;
-  if(poi){
+  let poi=null,axis=null,line=0,pos=0,roam=null;
+  for(let att=0;att<8;att++){
+    poi=att<6&&rng()<0.45?poiPick(rng):null;
+    roam=null;
+    if(poi){
     const cx=poi[0]*CELL,cz=poi[1]*CELL;
     axis=rng()<0.5?'x':'z';
     const ty=cellType(poi[0],poi[1]);
@@ -1349,7 +1398,17 @@ function spawnPedGroup(){
     axis=rng()<0.5?'x':'z';
     line=snapS(axis==='z'?player.x+rand(-60,60):player.z+rand(-60,60));
     const along=axis==='z'?player.z:player.x;
-    pos=along+pick([-1,1],rng)*rand(35,80);
+    const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+    const side=att<3?pick([-1,1],rng):((axis==='z'?-Math.sign(fz):-Math.sign(fx))||1);
+    pos=along+side*rand(38,80);
+  }
+    if(!pedSpawnVisible(axis==='z'?line:pos,axis==='z'?pos:line))break;
+    axis=null;
+  }
+  if(!axis){
+    const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+    if(Math.abs(fx)>Math.abs(fz)){axis='x';line=snapS(player.z);pos=player.x-(Math.sign(fx)||1)*rand(38,80);}
+    else{axis='z';line=snapS(player.x);pos=player.z-(Math.sign(fz)||1)*rand(38,80);}
   }
   const atBazaar=!!(poi&&cellType(poi[0],poi[1])==='bazaar');
   const dir=rng()<0.5?1:-1;
@@ -1453,6 +1512,7 @@ function planDetour(p,hit){
 function pedAvoid(p,dt){
   const g=p.P.g.position;
   const hit=pedCorridor(g.x,g.z,p.axis,p.dir);
+  p.hitD=hit?hit.d:1e9;
   if(hit&&!hit.car&&hit.d<0.6)p.atT=(p.atT||0)+dt;else p.atT=0;
   if(hit){
     if(hit.car&&hit.d<3.0&&hit.cv>0.5){
@@ -1696,7 +1756,10 @@ function updatePeds(dt){
       p.safG=dg;
       p.safX=gs.x;p.safZ=gs.z;p.safW=0;
     }
+    p.passT=(p.passT===undefined?9:p.passT)+dt;
+    if(p.passT>0.7)p.passR=0;
     pedAvoid(p,dt);
+    if(p.passR&&p.passT<0.7&&p.hitD>1.2)p.off=lerp(p.off||0,p.passR,Math.min(1,dt*4));
     if(p.goal)goalUpdate(p,dt);
     else if(!p.roam){
       p.tryG=(p.tryG||0)+dt;
@@ -1771,6 +1834,19 @@ function updatePeds(dt){
         const d=Math.sqrt(d2),k=(0.6-d)/d*0.5;
         pedPush(b,dx*k,dz*k);
         pedPush(a,-dx*k,-dz*k);
+      }
+      if(a.axis===b.axis&&a.dir===-b.dir&&a.stage!=='stand'&&b.stage!=='stand'
+        &&!(a.back>0)&&!(b.back>0)&&!a.det&&!b.det
+        &&(a.hitD===undefined||a.hitD>1.4)&&(b.hitD===undefined||b.hitD>1.4)){
+        if(a.axis==='z'){
+          if(Math.abs(dx)<1.2&&Math.abs(dz)<4.8&&dz*a.dir>0){
+            a.passT=0;a.passR=-a.dir*0.9;
+            b.passT=0;b.passR=-b.dir*0.9;
+          }
+        }else if(Math.abs(dz)<1.2&&Math.abs(dx)<4.8&&dx*a.dir>0){
+          a.passT=0;a.passR=a.dir*0.9;
+          b.passT=0;b.passR=b.dir*0.9;
+        }
       }
     }
   }
