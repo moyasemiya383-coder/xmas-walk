@@ -2229,30 +2229,51 @@ function updateDynLights(dt){
   lightTimer-=dt;
   if(lightTimer<=0){
     lightTimer=0.5;
+    const cand=[];
     const anchors=nearbyAnchors(player.x,player.z);
+    for(const a of anchors){
+      const dx=a[0]-player.x,dz=a[2]-player.z,d2=dx*dx+dz*dz;
+      if(d2<1156)cand.push({x:a[0],y:a[1],z:a[2],d2,claimed:false});
+    }
     for(const c of cars){
       const wx=c.g.position.x,wz=c.g.position.z;
-      const dx=wx-player.x,dz=wz-player.z;
-      if(dx*dx+dz*dz<900) anchors.push([wx,1.2,wz]);
+      const dx=wx-player.x,dz=wz-player.z,d2=dx*dx+dz*dz;
+      if(d2<1156)cand.push({x:wx,y:1.2,z:wz,d2,claimed:false});
     }
-    anchors.sort((a,b)=>{
-      const da=(a[0]-player.x)**2+(a[2]-player.z)**2;
-      const db=(b[0]-player.x)**2+(b[2]-player.z)**2;
-      return da-db;
-    });
-    for(let i=0;i<dynLights.length;i++){
-      const l=dynLights[i];
-      if(i<anchors.length){
-        l.userData.tx=anchors[i][0];l.userData.ty=anchors[i][1];l.userData.tz=anchors[i][2];
-        l.intensity=52;
-      } else l.intensity=0;
+    cand.sort((p,q)=>p.d2-q.d2);
+    for(const l of dynLights){
+      const t=l.userData.t;
+      if(t){
+        const dx=t.x-player.x,dz=t.z-player.z;
+        if(dx*dx+dz*dz<1600){
+          for(const c of cand){if(!c.claimed&&(c.x-t.x)*(c.x-t.x)+(c.z-t.z)*(c.z-t.z)<1){c.claimed=true;break;}}
+        }else l.userData.t=null;
+      }
+    }
+    for(const l of dynLights){
+      if(l.userData.t)continue;
+      for(const c of cand){
+        if(c.claimed)continue;
+        c.claimed=true;
+        l.userData.t=c;
+        l.position.set(c.x,c.y,c.z);
+        break;
+      }
     }
   }
   for(const l of dynLights){
-    if(l.intensity>0){
-      l.position.x=lerp(l.position.x,l.userData.tx||0,0.25);
-      l.position.y=lerp(l.position.y,l.userData.ty||2,0.25);
-      l.position.z=lerp(l.position.z,l.userData.tz||0,0.25);
+    const t=l.userData.t;
+    let tgt=0;
+    if(t){
+      const d=Math.hypot(t.x-player.x,t.z-player.z);
+      tgt=52*clamp(1-(d-12)/20,0,1);
+    }
+    l.intensity=lerp(l.intensity,tgt,Math.min(1,dt*1.8));
+    if(l.intensity<0.4&&tgt===0)l.intensity=0;
+    if(t&&l.intensity>0.4){
+      l.position.x=lerp(l.position.x,t.x,0.25);
+      l.position.y=lerp(l.position.y,t.y,0.25);
+      l.position.z=lerp(l.position.z,t.z,0.25);
     }
   }
 }
