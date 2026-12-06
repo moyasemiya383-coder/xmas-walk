@@ -1592,30 +1592,31 @@ function roadEndDist(c){
 }
 function respawnCar(c,near){
   const rng=Math.random;
-  c.axis=rng()<0.5?'x':'z';
-  c.k=Math.round(((c.axis==='x'?player.x:player.z)-22)/CELL)+Math.floor(rand(-3,4));
-  c.dir=rng()<0.5?1:-1;
-  c.lane=c.dir>0?-3.6:3.6;
-  const along=player[c.axis==='x'?'z':'x']+pick([-1,1],rng)*rand(50,95);
-  c.pos=along;
-  c.speed=rand2(rng,3.5,6);
-  c.v=c.speed;
   c.stuck=0;c.uT=0;c.revT=0;
-  let guard=0;
-  while(guard++<12){
-    const seg=Math.floor((c.pos+22)/CELL);
-    const wx=c.axis==='x'?c.k*CELL+22+c.lane:c.pos;
-    const wz=c.axis==='x'?c.pos:c.k*CELL+22+c.lane;
-    const bad=!isRoadSeg(c.axis,c.k,seg)||cars.some(o=>{
-      if(o===c)return false;
-      if(o.axis===c.axis&&o.k===c.k&&Math.abs(o.pos-c.pos)<9)return true;
-      return Math.abs(o.g.position.x-wx)<5.5&&Math.abs(o.g.position.z-wz)<5.5;
-    });
-    if(!bad)break;
-    c.pos+=c.dir*rand2(rng,7,15);
-    if(guard%4===3)c.k+=c.dir>0?1:-1;
-    if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115)c.pos=player[c.axis==='x'?'z':'x']-c.dir*rand2(rng,50,95);
+  let best=null,bestScore=-1;
+  for(let t=0;t<40;t++){
+    const axis=rng()<0.5?'x':'z';
+    const k=Math.round(((axis==='x'?player.x:player.z)-22)/CELL)+Math.floor(rand(-4,5));
+    const dir=rng()<0.5?1:-1;
+    const lane=dir>0?-3.6:3.6;
+    const pos=player[axis==='x'?'z':'x']+pick([-1,1],rng)*rand(40,100);
+    const speed=rand2(rng,3.5,6);
+    const seg=Math.floor((pos+22)/CELL);
+    const wx=axis==='x'?k*CELL+22+lane:pos;
+    const wz=axis==='x'?pos:k*CELL+22+lane;
+    let dMin=1e9;
+    for(const o of cars){
+      if(o===c)continue;
+      let d;
+      if(o.axis===axis&&o.k===k)d=Math.abs(o.pos-pos);
+      else if(o.axis===axis)d=1e9;
+      else d=Math.max(Math.abs(o.g.position.x-wx),Math.abs(o.g.position.z-wz));
+      if(d<dMin)dMin=d;
+    }
+    if(isRoadSeg(axis,k,seg)&&dMin>=9){best={axis,k,dir,lane,pos,speed};break;}
+    if(dMin>bestScore){bestScore=dMin;best={axis,k,dir,lane,pos,speed};}
   }
+  c.axis=best.axis;c.k=best.k;c.dir=best.dir;c.lane=best.lane;c.pos=best.pos;c.speed=best.speed;c.v=best.speed;
   const tr=c.axis==='x'?(c.dir>0?0:Math.PI):(c.dir>0?Math.PI/2:-Math.PI/2);
   c.ry=tr;
   if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.ry;}
@@ -1654,13 +1655,14 @@ function updateCars(dt){
       if(o.axis===c.axis){
         if(a>-4.7&&a<20&&Math.abs(w)<2.4&&a<aCar){aCar=a;blockerO=o;}
       }else{
-        const myCross=c.axis==='x'?(o.k*CELL+22-cz0)*c.dir:(o.k*CELL+22-cx0)*c.dir;
-        const oCross=c.axis==='x'?(c.k*CELL+22-o.g.position.x)*o.dir:(c.k*CELL+22-o.g.position.z)*o.dir;
-        const laneCross=oCross-3.6;
         const oPrior=(c.axis==='x'?(o.g.position.x-cx0)*-c.dir:(o.g.position.z-cz0)*c.dir)>0;
-        if(a>-3&&a<14&&Math.abs(w)<2.9&&(laneCross<3.65||(o.v>0.5&&oPrior))){perpBlock=true;if(a-4.5<aCar)aCar=a-4.5;}
-        if(myCross>1&&myCross<14&&oCross>0.5&&oCross<14&&o.v>0.5&&oPrior){
-          if(myCross-2<aCar)aCar=myCross-2;
+        const oToMe=w*o.dir;
+        if(a>0&&a<16&&Math.abs(w)<3.65&&(o.v<=0.5||oToMe<0||a<6)){
+          perpBlock=true;
+          if(a-4.25<aCar)aCar=a-4.25;
+        }
+        if(a>0&&a<16&&(Math.abs(w)<3.65||(o.v>0.5&&oPrior&&oToMe<0&&Math.abs(w)<16))){
+          c.v=Math.min(c.v,Math.sqrt(Math.max(0,a-4.25)*8));
         }
       }
     }
@@ -1709,17 +1711,22 @@ function updateCars(dt){
     } else c.uT=0;
     if(touch||(cTouch&&cTouchA))c.v=Math.min(c.v,0);
     else if(cTouch)c.v=Math.min(c.v,0);
+    if(cTouch){c.ctT=(c.ctT||0)+dt;if(c.ctT>6){respawnCar(c,false);continue;}}else c.ctT=0;
     c.v=lerp(c.v,target,dt*(target<c.v?(aPed<6?12:3.5):1.2));
     if(aPed<8)c.v=Math.min(c.v,Math.sqrt(Math.max(0,aPed-3.2)*25));
     c.v=Math.max(c.v,0);
-    c.pos+=c.dir*c.v*dt;
-    if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115){respawnCar(c,false);continue;}
     c.lane=lerp(c.lane,c.dir>0?-3.6:3.6,Math.min(1,dt*1.5));
     const tr=c.axis==='x'?(c.dir>0?0:Math.PI):(c.dir>0?Math.PI/2:-Math.PI/2);
     c.ry=lerpAngle(c.ry===undefined?tr:c.ry,tr,Math.min(1,dt*4));
     if(c.axis==='x') c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);
     else c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);
     c.g.rotation.y=c.ry;
+    let rErr=(tr-c.ry)%(2*Math.PI);
+    if(rErr>Math.PI)rErr-=2*Math.PI;
+    if(rErr<-Math.PI)rErr+=2*Math.PI;
+    if(Math.abs(rErr)>0.4)c.v=0;
+    c.pos+=c.dir*c.v*dt;
+    if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115){respawnCar(c,false);continue;}
   }
 }
 
