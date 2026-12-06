@@ -70,6 +70,7 @@
 </script>
 
 <script type="module">
+
 import * as THREE from 'three';
 
 // ═══════════════════ UTILS ═══════════════════
@@ -1518,6 +1519,7 @@ function pedAvoid(p,dt){
   const g=p.P.g.position;
   const hit=pedCorridor(g.x,g.z,p.axis,p.dir);
   p.hitD=hit?hit.d:1e9;
+  if(p.yieldT>0){p.slow=0;p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));return;}
   if(hit&&!hit.car&&hit.d<0.6)p.atT=(p.atT||0)+dt;else p.atT=0;
   if(hit){
     if(hit.car&&hit.d<3.0&&hit.cv>0.5){
@@ -1608,7 +1610,8 @@ function goalUpdate(p,dt){
     if(dd<(p.detBest??1e9)-0.4){p.detBest=dd;p.detStallT=0;}else p.detStallT=(p.detStallT||0)+dt;
     if(dd<1||p.detT>7||p.detStallT>2.5){
       p.det=null;p.detT=0;p.detBest=1e9;p.detStallT=0;p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;
-      if(p.direct)p.noProgT=99;else p.replanFlag=true;
+      if(p.direct){p.noProgT=99;}
+      else{p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;p.blockT=0;}
       return;
     }
     else{
@@ -1765,8 +1768,9 @@ function updatePeds(dt){
     p.passT=(p.passT===undefined?9:p.passT)+dt;
     if(p.passT>0.7)p.passR=0;
     pedAvoid(p,dt);
+    if(p.yieldT>0){p.yieldT-=dt;p.slow=0;p.passR=0;}
     if(p.passR&&p.passT<0.7&&p.hitD>1.2)p.off=lerp(p.off||0,p.passR,Math.min(1,dt*4));
-    if(p.goal)goalUpdate(p,dt);
+    if(p.goal&&!p.yieldT)goalUpdate(p,dt);
     else if(!p.roam){
       p.tryG=(p.tryG||0)+dt;
       if(p.tryG>2){
@@ -1807,8 +1811,8 @@ function updatePeds(dt){
       if(Math.random()<0.4)turnPed(p,p.axis==='z'?'x':'z',Math.random()<0.5?1:-1);
       p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
     }
-    if(p.goal&&!p.direct&&p.stage!=='stand')p.line=stepTo(p.line,snapS(p.line),p.speed*dt);
-    const standing=p.goal&&p.stage==='stand'&&!(p.back>0);
+    if(p.goal&&!p.direct&&p.stage!=='stand'&&!(p.yieldT>0))p.line=stepTo(p.line,snapS(p.line),p.speed*dt);
+    const standing=(p.goal&&p.stage==='stand'&&!(p.back>0))||p.yieldT>0;
     p.wobA=lerp(p.wobA===undefined?1:p.wobA,standing?0:1,Math.min(1,dt*4));
     const w=Math.sin(p.wob+performance.now()*0.001)*0.4*p.wobA+(p.off||0);
     if(p.axis==='z'){p.P.g.position.set(p.line+w,0,p.pos);p.P.g.rotation.y=p.dir>0?0:Math.PI;}
@@ -1835,12 +1839,26 @@ function updatePeds(dt){
     const a=peds[i];
     for(let j=i+1;j<peds.length;j++){
       const b=peds[j];
-      const dx=b.P.g.position.x-a.P.g.position.x,dz=b.P.g.position.z-a.P.g.position.z;
+      const ax=a.P.g.position.x,az=a.P.g.position.z,bx=b.P.g.position.x,bz=b.P.g.position.z;
+      const dx=bx-ax,dz=bz-az;
       const d2=dx*dx+dz*dz;
       if(d2<0.36&&d2>1e-6){
         const d=Math.sqrt(d2),k=(0.6-d)/d*0.5;
-        pedPush(b,dx*k,dz*k);
-        pedPush(a,-dx*k,-dz*k);
+        const bothGo=a.stage==='go'&&b.stage==='go'&&!(a.back>0)&&!(b.back>0)&&!a.det&&!b.det;
+        if(bothGo){
+          if(a.pid===undefined)a.pid=(updatePeds.pidSeq=(updatePeds.pidSeq||0)+1);
+          if(b.pid===undefined)b.pid=(updatePeds.pidSeq=(updatePeds.pidSeq||0)+1);
+          const blkA=Math.abs(bx-ax)<0.55&&(bz-az)*a.dir>0&&(bz-az)*a.dir<0.9;
+          const blkB=Math.abs(bz-az)<0.55&&(ax-bx)*b.dir>0&&(ax-bx)*b.dir<0.9;
+          if(blkA&&blkB&&(a.yieldT||0)<=0&&(b.yieldT||0)<=0){
+            const y=a.pid<b.pid?b:a,m=y===a?b:a;
+            y.yieldT=2.2;
+            const yg=y.P.g.position;
+            planDetour(m,{bb:{x1:yg.x-0.5,z1:yg.z-0.5,x2:yg.x+0.5,z2:yg.z+0.5}});
+          }
+        }
+        if(!((a.yieldT||0)>0))pedPush(a,-dx*k,-dz*k);
+        if(!((b.yieldT||0)>0))pedPush(b,dx*k,dz*k);
       }
       if(a.axis===b.axis&&a.dir===-b.dir&&a.stage!=='stand'&&b.stage!=='stand'
         &&!(a.back>0)&&!(b.back>0)&&!a.det&&!b.det
