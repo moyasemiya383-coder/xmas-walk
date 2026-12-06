@@ -1529,6 +1529,7 @@ function pedAvoid(p,dt){
       p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
       return;
     }
+    if(p.stage==='stand'&&!(p.back>0)){p.slow=0;p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));p.blockT=0;return;}
     if(p.det){
       p.slow=1;
       p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
@@ -1552,7 +1553,7 @@ function pedAvoid(p,dt){
   }else{
     p.standT=Math.max(0,(p.standT||0)-dt*0.5);
     p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
-    p.slow=1;
+    p.slow=p.stage==='stand'?0:1;
   }
 }
 function nearbySpots(px,pz,r){
@@ -1801,9 +1802,10 @@ function updatePeds(dt){
       if(Math.random()<0.4)turnPed(p,p.axis==='z'?'x':'z',Math.random()<0.5?1:-1);
       p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
     }
-    if(p.goal&&!p.direct)p.line=lerp(p.line,snapS(p.line),Math.min(1,dt*1.2));
+    if(p.goal&&!p.direct&&p.stage!=='stand')p.line=lerp(p.line,snapS(p.line),Math.min(1,dt*1.2));
     const standing=p.goal&&p.stage==='stand'&&!(p.back>0);
-    const w=Math.sin(p.wob+performance.now()*0.001)*0.4+(p.off||0);
+    p.wobA=lerp(p.wobA===undefined?1:p.wobA,standing?0:1,Math.min(1,dt*4));
+    const w=Math.sin(p.wob+performance.now()*0.001)*0.4*p.wobA+(p.off||0);
     if(p.axis==='z'){p.P.g.position.set(p.line+w,0,p.pos);p.P.g.rotation.y=p.dir>0?0:Math.PI;}
     else{p.P.g.position.set(p.pos,0,p.line+w);p.P.g.rotation.y=p.dir>0?Math.PI/2:-Math.PI/2;}
     if(standing)p.P.g.rotation.y=Math.atan2(p.goal.x-p.P.g.position.x,p.goal.z-p.P.g.position.z);
