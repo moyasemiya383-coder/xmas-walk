@@ -1403,6 +1403,10 @@ function pedAvoid(p,dt){
     const tgt=Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?hit.l1-0.6:hit.l2+0.6;
     p.off=clamp((p.off||0)+clamp(tgt-lc,-1,1)*dt*2.4,-3.2,3.2);
     p.slow=hit.d<1.15?0.3:1;
+    if(hit.d<0.9&&Math.abs(p.off||0)>2.9){
+      p.blockT=(p.blockT||0)+dt;
+      if(p.blockT>2){p.dir=-p.dir;p.off=0;p.blockT=0;p.slow=1;}
+    }else p.blockT=0;
   }else{
     p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
     p.slow=1;
@@ -1586,7 +1590,13 @@ function respawnCar(c,near){
   let guard=0;
   while(guard++<12){
     const seg=Math.floor((c.pos+22)/CELL);
-    const bad=!isRoadSeg(c.axis,c.k,seg)||cars.some(o=>o!==c&&o.axis===c.axis&&o.k===c.k&&Math.abs(o.pos-c.pos)<9);
+    const wx=c.axis==='x'?c.k*CELL+22+c.lane:c.pos;
+    const wz=c.axis==='x'?c.pos:c.k*CELL+22+c.lane;
+    const bad=!isRoadSeg(c.axis,c.k,seg)||cars.some(o=>{
+      if(o===c)return false;
+      if(o.axis===c.axis&&o.k===c.k&&Math.abs(o.pos-c.pos)<9)return true;
+      return Math.abs(o.g.position.x-wx)<5.5&&Math.abs(o.g.position.z-wz)<5.5;
+    });
     if(!bad)break;
     c.pos+=c.dir*rand2(rng,7,15);
     if(guard%4===3)c.k+=c.dir>0?1:-1;
@@ -1620,17 +1630,21 @@ function updateCars(dt){
       if(a>-4.5&&a<20&&Math.abs(w)<3.2)aPed=Math.min(aPed,a);
       if(Math.abs(dx)<bhx&&Math.abs(dz)<bhz)touch=true;
     }
-    let blockerO=null;
+    let blockerO=null,cTouch=false,cTouchA=false;
     for(const o of cars){
       if(o===c)continue;
       const dx=o.g.position.x-cx0,dz=o.g.position.z-cz0;
       const a=(c.axis==='x'?dz:dx)*c.dir,w=c.axis==='x'?dx:dz;
+      const ohx=o.axis==='x'?1.25:2.4,ohz=o.axis==='x'?2.4:1.25;
+      if(Math.abs(dx)<bhx+ohx&&Math.abs(dz)<bhz+ohz){cTouch=true;if(a>0.2)cTouchA=true;}
       if(o.axis===c.axis){
         if(a>-4.7&&a<20&&Math.abs(w)<2.4&&a<aCar){aCar=a;blockerO=o;}
       }else{
-        if(a>-3&&a<14&&Math.abs(w)<2.9){perpBlock=true;if(a-4.5<aCar)aCar=a-4.5;}
         const myCross=c.axis==='x'?(o.k*CELL+22-cz0)*c.dir:(o.k*CELL+22-cx0)*c.dir;
-        const oCross=c.axis==='x'?(c.k*CELL+22-o.g.position.z)*o.dir:(c.k*CELL+22-o.g.position.x)*o.dir;
+        const oCross=c.axis==='x'?(c.k*CELL+22-o.g.position.x)*o.dir:(c.k*CELL+22-o.g.position.z)*o.dir;
+        const laneCross=oCross-3.6;
+        const prio=oCross<myCross-0.5||(Math.abs(oCross-myCross)<=0.5&&cars.indexOf(c)>cars.indexOf(o));
+        if(a>-3&&a<14&&Math.abs(w)<2.9&&(laneCross<3.65||(o.v>0.5&&prio))){perpBlock=true;if(a-4.5<aCar)aCar=a-4.5;}
         if(myCross>1&&myCross<14&&oCross>0.5&&oCross<14&&o.v>0.5&&(oCross<myCross-0.5||(Math.abs(oCross-myCross)<=0.5&&cars.indexOf(c)>cars.indexOf(o)))){
           if(myCross-2<aCar)aCar=myCross-2;
         }
@@ -1683,7 +1697,8 @@ function updateCars(dt){
     else if(aPed<4.6&&aPed>-1&&c.v<0.5)c.revT=(c.revT||0)+dt;
     else if(perpBlock&&c.v<0.5&&c.stuck>1.5)c.revT=(c.revT||0)+dt;
     else if(!blockerO||aCar>=5.6)c.revT=0;
-    if(touch){c.v=Math.min(c.v,0);c.revT=Math.max(c.revT||0,0.6);}
+    if(touch||(cTouch&&cTouchA)){c.v=Math.min(c.v,0);c.revT=Math.max(c.revT||0,0.6);}
+    else if(cTouch){c.v=Math.min(c.v,0);}
     if(c.revT>0.5)target=Math.min(target,-1.4);
     c.v=lerp(c.v,target,dt*(target<c.v?(aPed<6?12:3.5):1.2));
     if(aPed<8)c.v=Math.min(c.v,Math.sqrt(Math.max(0,aPed-3.2)*25));
