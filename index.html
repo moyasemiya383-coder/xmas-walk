@@ -2263,6 +2263,7 @@ function setAuto(on){
     autoLook.mode='fwd';
     autoWalk.blendT=0;
     autoWalk.lat0=autoWalk.axis==='z'?player.x:player.z;
+    autoWalk.blendDur=clamp(Math.abs((autoWalk.axis==='z'?player.x:player.z)-autoWalk.line)/1.3,1.6,12);
     autoWalk.blendV=0;autoWalk.slowS=0;
   }
 }
@@ -2271,7 +2272,9 @@ function updateAutoWalk(dt){
   const hit=pedCorridor(player.x,player.z,autoWalk.axis,autoWalk.dir);
   if(hit){
     const lc=autoWalk.axis==='z'?player.x:player.z;
-    const tgt=Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?hit.l1-0.65:hit.l2+0.65;
+    const blending=autoWalk.lat0!==undefined&&autoWalk.blendT<1;
+    const tw=blending?(Math.sign(autoWalk.line-lc)||1):(Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?-1:1);
+    const tgt=tw<0?hit.l1-0.65:hit.l2+0.65;
     autoWalk.off=clamp((autoWalk.off||0)+clamp(tgt-lc,-1,1)*dt*2.6,-3.2,3.2);
     autoWalk.slow=hit.d<1.2?0.3:1;
   }else{
@@ -2295,18 +2298,15 @@ function updateAutoWalk(dt){
     }
     autoWalk.node=nextSVal(autoWalk.pos,autoWalk.dir)??autoWalk.pos+autoWalk.dir*20;
   }
-  const w=Math.sin(performance.now()*0.0011)*0.5+(autoWalk.off||0);
-  const bt=(autoWalk.blendT===undefined?1:Math.min(1,autoWalk.blendT+dt/1.6));
+  const bt=(autoWalk.blendT===undefined?1:Math.min(1,autoWalk.blendT+dt/(autoWalk.blendDur||1.6)));
   autoWalk.blendT=bt;
   const bl=bt<1?bt*bt*(3-2*bt):1;
-  const latT=autoWalk.line+w;
-  if(autoWalk.axis==='z'){
-    player.x=(autoWalk.lat0!==undefined&&bt<1)?lerp(autoWalk.lat0,latT,bl):latT;
-    player.z=autoWalk.pos;
-  }else{
-    player.x=autoWalk.pos;
-    player.z=(autoWalk.lat0!==undefined&&bt<1)?lerp(autoWalk.lat0,latT,bl):latT;
-  }
+  const w0=Math.sin(performance.now()*0.0011)*0.5;
+  const latT=(autoWalk.lat0!==undefined&&bt<1?lerp(autoWalk.lat0,autoWalk.line+w0,bl):autoWalk.line+w0)+(autoWalk.off||0);
+  if(autoWalk.axis==='z'){player.x=latT;player.z=autoWalk.pos;}
+  else{player.x=autoWalk.pos;player.z=latT;}
+  const rc=collide(player.x,player.z,0.5);
+  player.x=rc[0];player.z=rc[1];
   const ty=autoWalk.axis==='z'?(autoWalk.dir>0?Math.PI:0):(autoWalk.dir>0?-Math.PI/2:Math.PI/2);
   const m=((autoWalk.line%44)+44)%44;
   const along=autoWalk.axis==='z'?player.z:player.x;
