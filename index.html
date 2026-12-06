@@ -1383,20 +1383,20 @@ function pedCorridor(px,pz,axis,dir){
   const latIsX=axis==='z';
   const fx=latIsX?0:dir,fz=latIsX?dir:0;
   const lc=latIsX?px:pz;
-  let bestD=1e9,bl1=0,bl2=0,bcar=false,bcv=0,bcd=0;
-  const scan=(x1,z1,x2,z2,isCar,cv,cd)=>{
+  let bestD=1e9,bl1=0,bl2=0,bcar=false,bcv=0,bcd=0,bbb=null;
+  const scan=(x1,z1,x2,z2,isCar,cv,cd,bb)=>{
     let dE,dX,l1,l2;
     if(latIsX){dE=fz>0?z1-pz:pz-z2;dX=fz>0?z2-pz:pz-z1;l1=x1;l2=x2;}
     else{dE=fx>0?x1-px:px-x2;dX=fx>0?x2-px:px-x1;l1=z1;l2=z2;}
     if(dX<-0.25||dE>3.4)return;
     if(l2<lc-0.55||l1>lc+0.55)return;
     const d=Math.max(dE,0);
-    if(d<bestD){bestD=d;bl1=l1;bl2=l2;bcar=!!isCar;bcv=cv||0;bcd=cd||0;}
+    if(d<bestD){bestD=d;bl1=l1;bl2=l2;bcar=!!isCar;bcv=cv||0;bcd=cd||0;bbb=bb||null;}
   };
   const cgx=Math.floor(px/5),cgz=Math.floor(pz/5);
   for(let ix=cgx-1;ix<=cgx+1;ix++)for(let iz=cgz-1;iz<=cgz+1;iz++){
     const s=obstGrid.get(ix+'_'+iz);
-    if(s)for(const b of s)scan(b.x1,b.z1,b.x2,b.z2);
+    if(s)for(const b of s)scan(b.x1,b.z1,b.x2,b.z2,false,0,0,b);
   }
   for(const c of cars){
     const cx=c.g.position.x,cz=c.g.position.z;
@@ -1405,7 +1405,50 @@ function pedCorridor(px,pz,axis,dir){
     const cd=(latIsX?c.axis==='z':c.axis==='x')?c.dir:0;
     scan(cx-hx,cz-hz,cx+hx,cz+hz,true,c.v,cd);
   }
-  return bestD===1e9?null:{d:bestD,l1:bl1,l2:bl2,car:bcar,cv:bcv,cd:bcd};
+  return bestD===1e9?null:{d:bestD,l1:bl1,l2:bl2,car:bcar,cv:bcv,cd:bcd,bb:bbb};
+}
+function pointFree(x,z,m){
+  for(let gx=Math.floor((x-m)/5);gx<=Math.floor((x+m)/5);gx++)
+    for(let gz=Math.floor((z-m)/5);gz<=Math.floor((z+m)/5);gz++){
+      const s=obstGrid.get(gx+'_'+gz);
+      if(s)for(const b of s)if(x>b.x1-m&&x<b.x2+m&&z>b.z1-m&&z<b.z2+m)return false;
+    }
+  return true;
+}
+function lineFree(p,wx,wz,m){
+  const g=p.P.g.position;
+  const n=Math.max(1,Math.ceil(Math.hypot(wx-g.x,wz-g.z)/0.5));
+  for(let i=1;i<=n;i++){
+    const t=i/n;
+    if(!pointFree(g.x+(wx-g.x)*t,g.z+(wz-g.z)*t,m))return false;
+  }
+  return true;
+}
+function planDetour(p,hit){
+  const bb=hit.bb;if(!bb)return;
+  const wasZ=p.axis==='z';
+  let fb=null;
+  for(let attempt=0;attempt<2;attempt++){
+    for(let mrg=1.3;mrg<=2.8;mrg+=1.5){
+      let wx,wz;
+      if(wasZ){
+        const cm=(bb.x1+bb.x2)/2;
+        const side=attempt===0?(p.goal?(p.goal.x>=cm?1:-1):(p.line<cm?-1:1)):(p.line<cm?1:-1);
+        wx=side<0?bb.x1-mrg:bb.x2+mrg;
+        wz=p.dir>0?bb.z2+mrg:bb.z1-mrg;
+      }else{
+        const cm=(bb.z1+bb.z2)/2;
+        const side=attempt===0?(p.goal?(p.goal.z>=cm?1:-1):(p.line<cm?-1:1)):(p.line<cm?1:-1);
+        wz=side<0?bb.z1-mrg:bb.z2+mrg;
+        wx=p.dir>0?bb.x2+mrg:bb.x1-mrg;
+      }
+      if(pointFree(wx,wz,0.6)){
+        if(!fb)fb={x:wx,z:wz};
+        if(lineFree(p,wx,wz,0.25)){p.det={x:wx,z:wz};p.detT=0;p.detBest=1e9;p.detStallT=0;return;}
+      }
+    }
+  }
+  if(fb){p.det=fb;p.detT=0;p.detBest=1e9;p.detStallT=0;}
 }
 function pedAvoid(p,dt){
   const g=p.P.g.position;
@@ -1426,18 +1469,26 @@ function pedAvoid(p,dt){
       p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
       return;
     }
-    const lc=p.axis==='z'?g.x:g.z;
-    let tgt;
-    if(hit.car&&hit.cd){
-      const ft=hit.cd>0?hit.l2+0.6:hit.l1-0.6;
-      tgt=Math.abs(ft-p.line)<=3.2?ft:(hit.cd>0?hit.l1-0.6:hit.l2+0.6);
-    }else tgt=Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?hit.l1-0.6:hit.l2+0.6;
-    p.off=clamp((p.off||0)+clamp(tgt-lc,-1,1)*dt*2.4,-3.2,3.2);
-    p.slow=hit.d<1.15?0.3:1;
-    if(hit.d<0.9&&Math.abs(p.off||0)>2.9){
-      p.blockT=(p.blockT||0)+dt;
-      if(p.blockT>2){p.line+=p.off;p.off=0;p.blockT=0;p.slow=1;if(p.goal)p.replanFlag=true;else p.dir=-p.dir;}
-    }else p.blockT=0;
+    if(p.det){
+      p.slow=1;
+      p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
+      p.blockT=0;
+    }else{
+      const lc=p.axis==='z'?g.x:g.z;
+      let tgt;
+      if(hit.car&&hit.cd){
+        const ft=hit.cd>0?hit.l2+0.6:hit.l1-0.6;
+        tgt=Math.abs(ft-p.line)<=3.2?ft:(hit.cd>0?hit.l1-0.6:hit.l2+0.6);
+      }else tgt=Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?hit.l1-0.6:hit.l2+0.6;
+      p.off=clamp((p.off||0)+clamp(tgt-lc,-1,1)*dt*2.4,-3.2,3.2);
+      p.slow=hit.d<1.15?0.3:1;
+      if(hit.d<0.9&&Math.abs(p.off||0)>2.9){
+        p.blockT=(p.blockT||0)+dt;
+        if(p.blockT>2){p.line+=p.off;p.off=0;p.blockT=0;p.slow=1;planDetour(p,hit);if(p.goal&&!p.det)p.replanFlag=true;else if(!p.goal&&!p.det)p.dir=-p.dir;}
+      }else p.blockT=0;
+      if(!hit.car&&(hit.d<0.35||(Math.abs(p.off||0)>3&&hit.d<1.15)))p.hbT=(p.hbT||0)+dt;else p.hbT=Math.max(0,(p.hbT||0)-dt*2);
+      if(p.hbT>1.6&&!p.det){planDetour(p,hit);p.hbT=0;}
+    }
   }else{
     p.standT=Math.max(0,(p.standT||0)-dt*0.5);
     p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
@@ -1479,16 +1530,35 @@ function goalUpdate(p,dt){
     p.standLeft-=dt;
     if(p.standLeft<=0){
       const s=pickGoalSpot(g.x,g.z,p.goal);
-      if(s){p.goal=s;p.stage='go';p.direct=false;p.replans=0;p.blockT=0;}
+      if(s){p.goal=s;p.stage='go';p.direct=false;p.replans=0;p.blockT=0;p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;}
       else p.standLeft=5;
     }
     return;
   }
+  if(p.back>0)return;
+  if(p.det){
+    const ddx=p.det.x-g.x,ddz=p.det.z-g.z,dd=Math.hypot(ddx,ddz);
+    p.detT=(p.detT||0)+dt;
+    if(dd<(p.detBest??1e9)-0.4){p.detBest=dd;p.detStallT=0;}else p.detStallT=(p.detStallT||0)+dt;
+    if(dd<1||p.detT>7||p.detStallT>2.5){
+      p.det=null;p.detT=0;p.detBest=1e9;p.detStallT=0;p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;
+      if(p.direct)p.noProgT=99;else p.replanFlag=true;
+      return;
+    }
+    else{
+      if(Math.abs(ddx)>Math.abs(ddz)+1.5){if(p.axis!=='x')turnPed(p,'x',ddx>=0?1:-1);p.dir=ddx>=0?1:-1;p.line=lerp(p.line,p.det.z,Math.min(1,dt*1.5));}
+      else if(Math.abs(ddz)>Math.abs(ddx)+1.5){if(p.axis!=='z')turnPed(p,'z',ddz>=0?1:-1);p.dir=ddz>=0?1:-1;p.line=lerp(p.line,p.det.x,Math.min(1,dt*1.5));}
+      else if(p.axis==='x'){p.dir=ddx>=0?1:-1;p.line=lerp(p.line,p.det.z,Math.min(1,dt*1.5));}
+      else{p.dir=ddz>=0?1:-1;p.line=lerp(p.line,p.det.x,Math.min(1,dt*1.5));}
+      if(p.slow===1)p.replans=Math.max(0,(p.replans||0)-dt*0.2);
+      return;
+    }
+  }
   const dx=p.goal.x-g.x,dz=p.goal.z-g.z;
   const dist=Math.hypot(dx,dz);
-  if(!p.direct&&dist<18)p.direct=true;
+  if(!p.direct&&dist<18){p.direct=true;p.bestD=dist;p.bestT=0;}
   if(p.direct){
-    if(dist<p.goal.r||(p.atT>1&&dist<p.goal.r+4)||(p.noProgT>2&&dist<p.goal.r+6)){
+    if(dist<p.goal.r||(p.atT>1&&dist<p.goal.r+4)||(p.noProgT>2&&dist<p.goal.r+6)||(p.creepT>2.5&&dist<p.goal.r+6)){
       p.stage='stand';
       let crowd=0;
       for(const q of peds){
@@ -1498,17 +1568,23 @@ function goalUpdate(p,dt){
       }
       const base=2*Math.pow(150,Math.random());
       p.standLeft=Math.min(300,Math.max(2,base*clamp(1.7-0.18*crowd,0.3,1.7)));
-      p.slow=0;p.line+=p.off;p.off=0;p.blockT=0;
+      p.slow=0;p.line+=p.off;p.off=0;p.blockT=0;p.lastD=1e9;p.bestD=1e9;p.creepT=0;
       return;
     }
     if(dist<(p.lastD??1e9)-0.05){p.lastD=dist;p.noProgT=0;}
     else p.noProgT=(p.noProgT||0)+dt;
-    if(p.noProgT>6){
-      p.noProgT=0;p.lastD=1e9;
+    if(dist<(p.bestD??1e9)-0.6){p.bestD=dist;p.bestT=0;}
+    else p.bestT=(p.bestT||0)+dt;
+    if(p.slow!==1&&dist<p.goal.r+6)p.creepT=(p.creepT||0)+dt;else p.creepT=0;
+    if(p.noProgT>6||p.bestT>9){
+      p.noProgT=0;p.bestT=0;p.lastD=1e9;p.bestD=1e9;p.creepT=0;
+      const hw=pedCorridor(g.x,g.z,p.axis,p.dir);
+      if(hw&&hw.bb)planDetour(p,hw);
+      if(p.det)return;
       p.replans=(p.replans||0)+1;
       if(p.replans>2){
         const s=pickGoalSpot(g.x,g.z,null);
-        if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.replans=0;p.direct=false;}
+        if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.replans=0;p.direct=false;p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;}
         else p.goal=null;
         return;
       }
@@ -1520,10 +1596,13 @@ function goalUpdate(p,dt){
       p.blockT=(p.blockT||0)+dt;
       if(p.blockT>2){
         p.blockT=0;
+        const ha=pedCorridor(g.x,g.z,p.axis,p.dir);
+        if(ha&&ha.bb)planDetour(p,ha);
+        if(p.det)return;
         p.replans=(p.replans||0)+1;
         if(p.replans>2){
           const s=pickGoalSpot(g.x,g.z,null);
-          if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.replans=0;p.direct=false;}
+          if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.replans=0;p.direct=false;p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;}
           else p.goal=null;
           return;
         }
@@ -1551,7 +1630,7 @@ function goalUpdate(p,dt){
     if(p.slow===1)p.replans=Math.max(0,(p.replans||0)-dt*0.2);
     if(p.replans>2){
       const s=pickGoalSpot(g.x,g.z,null);
-      if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.replans=0;p.direct=false;}
+      if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.replans=0;p.direct=false;p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;}
       else p.goal=null;
       return;
     }
@@ -1588,6 +1667,35 @@ function updatePeds(dt){
   const now=performance.now();
   for(let i=peds.length-1;i>=0;i--){
     const p=peds[i];
+    p.safW=(p.safW||0)+dt;
+    if(p.safW>3){
+      const gs=p.P.g.position;
+      if(p.safX!==undefined&&p.stage==='go'&&p.goal&&Math.hypot(gs.x-p.safX,gs.z-p.safZ)<0.25){
+        p.safN=(p.safN||0)+1;
+        p.det=null;p.detT=0;p.detBest=1e9;p.detStallT=0;p.blockT=0;p.hbT=0;
+        p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;p.back=1.2;
+        p.dir=-p.dir;
+        p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+        if(p.safN>=3){
+          const s=pickGoalSpot(gs.x,gs.z,null);
+          if(s){p.goal=s;p.stage='go';p.direct=false;p.replans=0;}
+          p.safN=0;
+        }else if(p.direct)p.noProgT=99;else p.replanFlag=true;
+      }else p.safN=0;
+      const dg=p.goal?Math.hypot(p.goal.x-gs.x,p.goal.z-gs.z):0;
+      if(p.stage==='go'&&p.goal&&p.safG!==undefined&&(p.safG-dg)<0.3&&dg>p.goal.r+2){
+        p.safS=(p.safS||0)+1;
+        if(p.safS>=5){
+          p.safS=0;
+          p.det=null;p.detT=0;p.detBest=1e9;p.detStallT=0;p.blockT=0;p.hbT=0;
+          const s=pickGoalSpot(gs.x,gs.z,null);
+          if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.direct=false;p.replans=0;p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;}
+          else{p.noProgT=99;p.replanFlag=true;p.back=1.2;p.dir=-p.dir;p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;}
+        }
+      }else p.safS=0;
+      p.safG=dg;
+      p.safX=gs.x;p.safZ=gs.z;p.safW=0;
+    }
     pedAvoid(p,dt);
     if(p.goal)goalUpdate(p,dt);
     else if(!p.roam){
@@ -1785,6 +1893,10 @@ function respawnCar(c,near){
       else d=Math.max(Math.abs(o.g.position.x-wx),Math.abs(o.g.position.z-wz));
       if(d<dMin)dMin=d;
     }
+    for(const p of peds){
+      const px=p.P.g.position.x,pz=p.P.g.position.z;
+      if(Math.abs(px-wx)<4.4&&Math.abs(pz-wz)<6.4){dMin=0;break;}
+    }
     if(isRoadSeg(axis,k,seg)&&dMin>=9){best={axis,k,dir,lane,pos,speed};break;}
     if(dMin>bestScore){bestScore=dMin;best={axis,k,dir,lane,pos,speed};}
   }
@@ -1794,9 +1906,60 @@ function respawnCar(c,near){
   if(c.axis==='x'){c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);c.g.rotation.y=c.ry;}
   else{c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);c.g.rotation.y=c.ry;}
 }
+let carSeq=0;
+const xWinners=new Set();
+function carRightOf(c,o){
+  return c.axis==='x'?(o.g.position.x-c.g.position.x)*-c.dir>0:(o.g.position.z-c.g.position.z)*c.dir>0;
+}
+function planIntersections(){
+  xWinners.clear();
+  const groups=new Map();
+  for(const c of cars){
+    c.xYieldP=!!c.xYield;
+    c.xYield=false;c.xDist=undefined;
+    const j=c.dir>0?Math.ceil((c.pos-22)/CELL):Math.floor((c.pos-22)/CELL);
+    const d=(j*CELL+22-c.pos)*c.dir;
+    if(d>16||d<-6)continue;
+    c.xDist=d;
+    const key=Math.min(c.k,j)+'_'+Math.max(c.k,j);
+    let g=groups.get(key);if(!g){g=[];groups.set(key,g);}
+    g.push(c);
+  }
+  for(const g of groups.values()){
+    if(g.length<2)continue;
+    let hasPerp=false;
+    for(let i=0;i<g.length&&!hasPerp;i++)for(let j=0;j<g.length;j++)if(i!==j&&g[i].axis!==g[j].axis){hasPerp=true;break;}
+    if(!hasPerp)continue;
+    let alive=g.slice();
+    while(alive.length>1){
+      const elim=new Set();
+      for(let i=0;i<alive.length;i++)for(let j=i+1;j<alive.length;j++){
+        const A=alive[i],B=alive[j];
+        if(A.axis===B.axis)continue;
+        if(A.xYieldP!==B.xYieldP){elim.add(A.xYieldP?A:B);continue;}
+        const Ai=A.xDist<6&&B.xDist>9,Bi=B.xDist<6&&A.xDist>9;
+        if(Ai!==Bi){elim.add(Ai?B:A);continue;}
+        const bR=carRightOf(A,B),aR=carRightOf(B,A);
+        if(bR===aR)elim.add((A.waitT||0)>(B.waitT||0)?A:((A.waitT||0)<(B.waitT||0)?B:((A.id||0)>(B.id||0)?A:B)));
+        else elim.add(bR?A:B);
+      }
+      if(!elim.size)break;
+      if(elim.size>=alive.length){
+        alive.sort((x,y)=>((y.xDist<6?1:0)-(x.xDist<6?1:0))||((y.waitT||0)-(x.waitT||0))||((x.id||0)-(y.id||0)));
+        alive=[alive[0]];
+        break;
+      }
+      alive=alive.filter(c=>!elim.has(c));
+      if(!alive.length){alive=[g[0]];break;}
+    }
+    for(const c of alive)xWinners.add(c);
+    for(const c of g)if(!xWinners.has(c))c.xYield=true;
+  }
+}
 function updateCars(dt){
+  planIntersections();
   while(cars.length<CAR_TARGET){
-    const c={g:buildCarMesh(Math.random)};
+    const c={g:buildCarMesh(Math.random),id:++carSeq};
     scene.add(c.g);
     respawnCar(c,false);
     cars.push(c);
@@ -1827,19 +1990,24 @@ function updateCars(dt){
       if(o.axis===c.axis){
         if(a>-4.7&&a<20&&Math.abs(w)<2.4&&a<aCar){aCar=a;blockerO=o;}
       }else{
-        const oPrior=(c.axis==='x'?(o.g.position.x-cx0)*-c.dir:(o.g.position.z-cz0)*c.dir)>0;
-        const oToMe=w*o.dir;
-        if(a>0&&a<16&&Math.abs(w)<3.65&&(o.v<=0.5||oToMe<0||a<6)){
-          perpBlock=true;
-          if(a-4.25<aCar)aCar=a-4.25;
-        }
-        if(a>0&&a<16&&(Math.abs(w)<3.65||(o.v>0.5&&oPrior&&oToMe<0&&Math.abs(w)<16))){
-          c.v=Math.min(c.v,Math.sqrt(Math.max(0,a-4.25)*8));
+        const win=xWinners.has(c);
+        if(a>0&&a<16&&Math.abs(w)<3.65){
+          if(win){
+            if(a<6.5)c.v=Math.min(c.v,Math.sqrt(Math.max(0,a-4.9)*16));
+          }else{
+            perpBlock=true;
+            if(a-4.75<aCar)aCar=a-4.75;
+            c.v=Math.min(c.v,Math.sqrt(Math.max(0,a-4.75)*8));
+          }
         }
       }
     }
     const reD=roadEndDist(c);
     if(reD<20)aRoad=reD-2.4;
+    if(c.xYield&&c.xDist!==undefined){
+      perpBlock=true;
+      if(c.xDist-2.5<aCar)aCar=c.xDist-2.5;
+    }
     let aStatic=Infinity;
     {
       const latC=c.k*CELL+22+c.lane;
@@ -1875,7 +2043,7 @@ function updateCars(dt){
     target=clamp(target,0,c.speed);
     if(perpBlock&&c.v<0.5){
       c.stuck+=dt;
-      if(c.stuck>4&&aPed>4&&aRoad>6&&aCar>5.5)target=Math.max(target,1.0);
+      if(c.stuck>4&&aPed>4&&aRoad>6&&aCar>5.5&&!c.xYield)target=Math.max(target,1.0);
     } else c.stuck=0;
     if(aRoad<6&&c.v<0.3){
       c.uT+=dt;
@@ -1886,7 +2054,9 @@ function updateCars(dt){
     if(cTouch){c.ctT=(c.ctT||0)+dt;if(c.ctT>6){respawnCar(c,false);continue;}}else c.ctT=0;
     c.v=lerp(c.v,target,dt*(target<c.v?(aPed<6?12:3.5):1.2));
     if(aPed<8)c.v=Math.min(c.v,Math.sqrt(Math.max(0,aPed-3.2)*25));
+    if(aCar<12)c.v=Math.min(c.v,Math.sqrt(Math.max(0,aCar-5.6)*14));
     c.v=Math.max(c.v,0);
+    if(c.v<0.3)c.waitT=(c.waitT||0)+dt;else if(c.v>1)c.waitT=0;
     c.lane=lerp(c.lane,c.dir>0?-3.6:3.6,Math.min(1,dt*1.5));
     const tr=c.axis==='x'?(c.dir>0?0:Math.PI):(c.dir>0?Math.PI/2:-Math.PI/2);
     c.ry=lerpAngle(c.ry===undefined?tr:c.ry,tr,Math.min(1,dt*4));
