@@ -1192,6 +1192,7 @@ function snapS(v){
   const a=44*k+11.5,b=44*k+32.5;
   return Math.abs(v-a)<Math.abs(v-b)?a:b;
 }
+function stepTo(cur,tgt,step){const d=tgt-cur;return Math.abs(d)<=step?tgt:cur+Math.sign(d)*step;}
 
 // ═══════════════════ PEDESTRIANS ═══════════════════
 const PED_GEO={
@@ -1611,10 +1612,10 @@ function goalUpdate(p,dt){
       return;
     }
     else{
-      if(Math.abs(ddx)>Math.abs(ddz)+1.5){if(p.axis!=='x')turnPed(p,'x',ddx>=0?1:-1);p.dir=ddx>=0?1:-1;p.line=lerp(p.line,p.det.z,Math.min(1,dt*1.5));}
-      else if(Math.abs(ddz)>Math.abs(ddx)+1.5){if(p.axis!=='z')turnPed(p,'z',ddz>=0?1:-1);p.dir=ddz>=0?1:-1;p.line=lerp(p.line,p.det.x,Math.min(1,dt*1.5));}
-      else if(p.axis==='x'){p.dir=ddx>=0?1:-1;p.line=lerp(p.line,p.det.z,Math.min(1,dt*1.5));}
-      else{p.dir=ddz>=0?1:-1;p.line=lerp(p.line,p.det.x,Math.min(1,dt*1.5));}
+      if(Math.abs(ddx)>Math.abs(ddz)+1.5){if(p.axis!=='x')turnPed(p,'x',ddx>=0?1:-1);p.dir=ddx>=0?1:-1;p.line=stepTo(p.line,p.det.z,p.speed*dt);}
+      else if(Math.abs(ddz)>Math.abs(ddx)+1.5){if(p.axis!=='z')turnPed(p,'z',ddz>=0?1:-1);p.dir=ddz>=0?1:-1;p.line=stepTo(p.line,p.det.x,p.speed*dt);}
+      else if(p.axis==='x'){p.dir=ddx>=0?1:-1;p.line=stepTo(p.line,p.det.z,p.speed*dt);}
+      else{p.dir=ddz>=0?1:-1;p.line=stepTo(p.line,p.det.x,p.speed*dt);}
       if(p.slow===1)p.replans=Math.max(0,(p.replans||0)-dt*0.2);
       return;
     }
@@ -1679,13 +1680,13 @@ function goalUpdate(p,dt){
     if(Math.abs(dx)>Math.abs(dz)+1.5){
       if(p.axis!=='x')turnPed(p,'x',dx>=0?1:-1);
       p.dir=dx>=0?1:-1;
-      p.line=lerp(p.line,g.z,Math.min(1,dt*1.5));
+      p.line=stepTo(p.line,g.z,p.speed*dt);
     }else if(Math.abs(dz)>Math.abs(dx)+1.5){
       if(p.axis!=='z')turnPed(p,'z',dz>=0?1:-1);
       p.dir=dz>=0?1:-1;
-      p.line=lerp(p.line,g.x,Math.min(1,dt*1.5));
-    }else if(p.axis==='x'){p.dir=dx>=0?1:-1;p.line=lerp(p.line,g.z,Math.min(1,dt*1.5));}
-    else{p.dir=dz>=0?1:-1;p.line=lerp(p.line,g.x,Math.min(1,dt*1.5));}
+      p.line=stepTo(p.line,g.x,p.speed*dt);
+    }else if(p.axis==='x'){p.dir=dx>=0?1:-1;p.line=stepTo(p.line,g.z,p.speed*dt);}
+    else{p.dir=dz>=0?1:-1;p.line=stepTo(p.line,g.x,p.speed*dt);}
     if(p.slow===1&&!p.replanFlag)p.replans=Math.max(0,(p.replans||0)-dt*0.2);
     return;
   }
@@ -1806,7 +1807,7 @@ function updatePeds(dt){
       if(Math.random()<0.4)turnPed(p,p.axis==='z'?'x':'z',Math.random()<0.5?1:-1);
       p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
     }
-    if(p.goal&&!p.direct&&p.stage!=='stand')p.line=lerp(p.line,snapS(p.line),Math.min(1,dt*1.2));
+    if(p.goal&&!p.direct&&p.stage!=='stand')p.line=stepTo(p.line,snapS(p.line),p.speed*dt);
     const standing=p.goal&&p.stage==='stand'&&!(p.back>0);
     p.wobA=lerp(p.wobA===undefined?1:p.wobA,standing?0:1,Math.min(1,dt*4));
     const w=Math.sin(p.wob+performance.now()*0.001)*0.4*p.wobA+(p.off||0);
@@ -2263,19 +2264,27 @@ function setAuto(on){
     autoLook.mode='fwd';
     autoWalk.blendT=0;
     autoWalk.lat0=autoWalk.axis==='z'?player.x:player.z;
-    autoWalk.blendDur=clamp(Math.abs((autoWalk.axis==='z'?player.x:player.z)-autoWalk.line)/1.3,1.6,12);
-    autoWalk.blendV=0;autoWalk.slowS=0;
+    autoWalk.blendDur=clamp(Math.abs((autoWalk.axis==='z'?player.x:player.z)-autoWalk.line)/(CFG.moveSpeed*0.5/1.5),1.6,12);
+    autoWalk.blendV=0;autoWalk.slowS=0;autoWalk.hold=false;
   }
 }
 function updateAutoWalk(dt){
   const spd=CFG.moveSpeed*0.5;
   const hit=pedCorridor(player.x,player.z,autoWalk.axis,autoWalk.dir);
+  const lcNow=autoWalk.axis==='z'?player.x:player.z;
+  const blending=autoWalk.lat0!==undefined&&autoWalk.blendT<1;
+  if(hit&&blending&&!autoWalk.hold)autoWalk.hold=true;
+  else if(!hit&&autoWalk.hold){
+    autoWalk.hold=false;
+    autoWalk.lat0=lcNow-(autoWalk.off||0);
+    autoWalk.blendT=0;
+    autoWalk.blendDur=clamp(Math.abs(autoWalk.lat0-autoWalk.line)/(CFG.moveSpeed*0.5/1.5),1.6,12);
+  }
   if(hit){
-    const lc=autoWalk.axis==='z'?player.x:player.z;
-    const blending=autoWalk.lat0!==undefined&&autoWalk.blendT<1;
+    const lc=lcNow;
     const tw=blending?(Math.sign(autoWalk.line-lc)||1):(Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?-1:1);
     const tgt=tw<0?hit.l1-0.65:hit.l2+0.65;
-    autoWalk.off=clamp((autoWalk.off||0)+clamp(tgt-lc,-1,1)*dt*2.6,-3.2,3.2);
+    if(!autoWalk.hold)autoWalk.off=clamp((autoWalk.off||0)+clamp(tgt-lc,-1,1)*dt*2.6,-3.2,3.2);
     autoWalk.slow=hit.d<1.2?0.3:1;
   }else{
     autoWalk.off=lerp(autoWalk.off||0,0,Math.min(1,dt*2));
@@ -2288,21 +2297,29 @@ function updateAutoWalk(dt){
   autoWalk.pos+=autoWalk.dir*spd*dt*spdK*(autoWalk.slowS===undefined?(autoWalk.slow||1):autoWalk.slowS);
   if(autoWalk.dir*(autoWalk.pos-autoWalk.node)>0){
     if(Math.random()<0.45){
-      const tmp=autoWalk.line;
-      autoWalk.line=snapS(autoWalk.pos);
-      autoWalk.pos=tmp+rand(-0.8,0.8);
+      const oldAlong=autoWalk.pos;
+      autoWalk.line=snapS(oldAlong);
+      autoWalk.pos=lcNow;
       autoWalk.axis=autoWalk.axis==='z'?'x':'z';
       autoWalk.dir=Math.random()<0.5?1:-1;
       autoLook.mode='fwd';
-      autoWalk.blendT=1;autoWalk.lat0=undefined;
+      autoWalk.lat0=oldAlong;
+      autoWalk.blendT=0;
+      autoWalk.blendDur=clamp(Math.abs(oldAlong-autoWalk.line)/(CFG.moveSpeed*0.5/1.5),1.6,12);
+      autoWalk.hold=false;
     }
     autoWalk.node=nextSVal(autoWalk.pos,autoWalk.dir)??autoWalk.pos+autoWalk.dir*20;
   }
-  const bt=(autoWalk.blendT===undefined?1:Math.min(1,autoWalk.blendT+dt/(autoWalk.blendDur||1.6)));
+  const bt=autoWalk.hold?(autoWalk.blendT||0):Math.min(1,(autoWalk.blendT||0)+dt/(autoWalk.blendDur||1.6));
   autoWalk.blendT=bt;
   const bl=bt<1?bt*bt*(3-2*bt):1;
   const w0=Math.sin(performance.now()*0.0011)*0.5;
-  const latT=(autoWalk.lat0!==undefined&&bt<1?lerp(autoWalk.lat0,autoWalk.line+w0,bl):autoWalk.line+w0)+(autoWalk.off||0);
+  let latT=(autoWalk.lat0!==undefined&&bt<1?lerp(autoWalk.lat0,autoWalk.line+w0,bl):autoWalk.line+w0)+(autoWalk.off||0);
+  if(autoWalk.hold&&hit){
+    const mid=(hit.l1+hit.l2)/2;
+    if(lcNow>=mid)latT=Math.max(latT,hit.l2+0.55);
+    else latT=Math.min(latT,hit.l1-0.55);
+  }
   if(autoWalk.axis==='z'){player.x=latT;player.z=autoWalk.pos;}
   else{player.x=autoWalk.pos;player.z=latT;}
   const rc=collide(player.x,player.z,0.5);
