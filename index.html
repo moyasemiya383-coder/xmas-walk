@@ -2261,6 +2261,8 @@ function setAuto(on){
     else{autoWalk.axis='z';autoWalk.line=snapS(player.x);autoWalk.pos=player.z;autoWalk.dir=fz>=0?1:-1;}
     autoWalk.node=nextSVal(autoWalk.pos,autoWalk.dir)??autoWalk.pos+autoWalk.dir*20;
     autoLook.mode='fwd';
+    autoWalk.blendT=0;
+    autoWalk.lat0=autoWalk.axis==='z'?player.x:player.z;
   }
 }
 function updateAutoWalk(dt){
@@ -2284,12 +2286,22 @@ function updateAutoWalk(dt){
       autoWalk.axis=autoWalk.axis==='z'?'x':'z';
       autoWalk.dir=Math.random()<0.5?1:-1;
       autoLook.mode='fwd';
+      autoWalk.blendT=1;autoWalk.lat0=undefined;
     }
     autoWalk.node=nextSVal(autoWalk.pos,autoWalk.dir)??autoWalk.pos+autoWalk.dir*20;
   }
   const w=Math.sin(performance.now()*0.0011)*0.5+(autoWalk.off||0);
-  if(autoWalk.axis==='z'){player.x=autoWalk.line+w;player.z=autoWalk.pos;}
-  else{player.x=autoWalk.pos;player.z=autoWalk.line+w;}
+  const bt=(autoWalk.blendT===undefined?1:Math.min(1,autoWalk.blendT+dt/1.6));
+  autoWalk.blendT=bt;
+  const bl=bt<1?bt*bt*(3-2*bt):1;
+  const latT=autoWalk.line+w;
+  if(autoWalk.axis==='z'){
+    player.x=(autoWalk.lat0!==undefined&&bt<1)?lerp(autoWalk.lat0,latT,bl):latT;
+    player.z=autoWalk.pos;
+  }else{
+    player.x=autoWalk.pos;
+    player.z=(autoWalk.lat0!==undefined&&bt<1)?lerp(autoWalk.lat0,latT,bl):latT;
+  }
   const ty=autoWalk.axis==='z'?(autoWalk.dir>0?Math.PI:0):(autoWalk.dir>0?-Math.PI/2:Math.PI/2);
   const m=((autoWalk.line%44)+44)%44;
   const along=autoWalk.axis==='z'?player.z:player.x;
@@ -2314,7 +2326,9 @@ function updateAutoWalk(dt){
     const dx2=autoLook.tx*44-player.x,dz2=autoLook.tz*44-player.z;
     lookYaw=Math.atan2(-dx2,-dz2);
   }
-  player.yaw=lerpAngle(player.yaw,lookYaw,dt*1.8);
+  const ny=lerpAngle(player.yaw,lookYaw,dt*1.8);
+  const ycap=dt*(bt<1?0.9:1.6);
+  player.yaw+=clamp(ny-player.yaw,-ycap,ycap);
   player.pitch=lerp(player.pitch,Math.sin(performance.now()*0.0004)*0.04,dt*0.5);
   player.bob+=dt*6;
 }
