@@ -1136,7 +1136,11 @@ function updateChunks(px,pz,budget){
     if(!chunks.has(ix+','+iz)) q.push([ix,iz,dx*dx+dz*dz]);
   }
   q.sort((a,b)=>a[2]-b[2]);
-  for(let i=0;i<Math.min(budget,q.length);i++) buildChunk(q[i][0],q[i][1]);
+  const t0=performance.now();
+  for(let i=0;i<Math.min(budget,q.length);i++){
+    buildChunk(q[i][0],q[i][1]);
+    if(performance.now()-t0>8)break;
+  }
 }
 const obstGrid=new Map();
 function obstAdd(a){
