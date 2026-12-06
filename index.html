@@ -277,7 +277,10 @@ function isPedZ(k,xs){
 }
 
 // ═══════════════════ BUILDER CONTEXT ═══════════════════
-function newB(){return {solid:[],emi:[],pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[]};}
+function newB(){return {solid:[],emi:[],pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[]};}
+function regSpot(B,x,z,kind,hx,hz){
+  B.spots.push({x,z,k:kind,r:Math.max(1.6,Math.hypot(hx||0.6,hz||0.6)+0.6)});
+}
 function pt(B,x,y,z,color,size){
   const c=COLC(color);
   B.pp.push(x,y,z); B.pc.push(c.r,c.g,c.b); B.ps.push(size);
@@ -355,6 +358,7 @@ function bench(B,x,z,ry,rng){
   push(B.solid,BOX,0x3a3a44,x+0.8*Math.cos(ry),0.25,z-0.8*Math.sin(ry),ry,0.08,0.5,0.5);
   const l=Math.abs(Math.cos(ry))>0.5;
   aabb(B,x,z,l?1.0:0.35,l?0.35:1.0);
+  regSpot(B,x+0.9*Math.sin(ry),z+0.9*Math.cos(ry),'bench',0.9,0.9);
 }
 function snowman(B,x,z,rng){
   push(B.solid,SPH,0xf0f4ff,x,0.45,z,0,0.45,0.45,0.45);
@@ -380,6 +384,7 @@ function monument(B,x,z,rng){
   garland(B,x-1.4,2.1,z-0.2,x+1.4,2.1,z-0.2,0.2,0.4,rng,FEST);
   aabb(B,x,z,1.8,1.8);
   anchor(B,x,3.2,z);
+  regSpot(B,x,z,'monument',1.8,1.8);
 }
 function gazebo(B,x,z,rng){
   push(B.solid,CYL6,0x8a8a96,x,0.25,z,0,3.2,0.5,3.2);
@@ -396,6 +401,7 @@ function gazebo(B,x,z,rng){
   pt(B,x,5.3,z,0xffe08a,2.0);
   aabb(B,x,z,3.2,3.2);
   anchor(B,x,3.5,z);
+  regSpot(B,x,z,'gazebo',3.2,3.2);
 }
 function tent(B,x,z,rng,scale,open){
   const s=scale||1;
@@ -423,6 +429,7 @@ function tent(B,x,z,rng,scale,open){
   pt(B,x,ph+1.5,z,WARM2,1.6);
   aabb(B,x,z,2.0*s,2.0*s);
   anchor(B,x,2.6,z);
+  regSpot(B,x,z,'tent',2.0*s,2.0*s);
 }
 function candyCane(B,x,z,rng){
   push(B.solid,CYL5,0xf2f2f4,x,0.95,z,0,0.09,1.9,0.09);
@@ -556,6 +563,7 @@ function fountain(B,x,z,rng){
   push(B.solid,CONE6,0xcfe0f4,x,1.4,z,0,1.2,1.4,1.2);
   pt(B,x,1.8,z,0xaee2ff,1.6);
   aabb(B,x,z,2.4,2.4);
+  regSpot(B,x,z,'fountain',2.4,2.4);
 }
 // Треугольная призма (фронтон)
 const TRI=(()=>{const g=new THREE.CylinderGeometry(1,1,1,3);g.rotateZ(Math.PI/2);g.rotateX(-Math.PI/2);return g;})();
@@ -1058,7 +1066,7 @@ function buildChunk(ix,iz){
   else if(type==='plaza')buildPlaza(B,ox,oz,rng);
   else if(type==='grand')buildGrand(B,ox,oz,ix,iz,rng);
   else if(type==='bigpark')buildBigPark(B,ox,oz,ix,iz,rng);
-  const entry={meshes:[],anchors:B.anchors,aabbs:B.aabbs};
+  const entry={meshes:[],anchors:B.anchors,aabbs:B.aabbs,spots:B.spots};
   for(const a of B.aabbs)obstAdd(a);
   if(B.solid.length){const g=mergeGeos(B.solid);const m=new THREE.Mesh(g,MAT_SOLID);chunkGroup.add(m);entry.meshes.push(m);}
   if(B.emi.length){const g=mergeGeos(B.emi);const m=new THREE.Mesh(g,MAT_EMISSIVE);chunkGroup.add(m);entry.meshes.push(m);}
@@ -1348,11 +1356,13 @@ function spawnPedGroup(){
   const family=rng()<(atBazaar?0.6:0.35);
   const n=atBazaar?(2+Math.floor(rng()*3)):(family?1+Math.floor(rng()*3):1);
   const speed=rand2(rng,0.9,1.6)*(family?0.85:1);
+  const sp0=pickGoalSpot(axis==='z'?line:pos,axis==='z'?pos:line,null);
   for(let i=0;i<n;i++){
     const kid=family?rng()<0.5:rng()<0.15;
     const P=makePed(rng,kid);
     const ped={P,axis,line:line+rand(-0.5,0.5),pos:pos+i*1.1,dir,speed:speed*rand2(rng,0.9,1.1),t:rng()*10,node:0,wob:rng()*10,roam,kid,off:0,slow:1};
     ped.node=nextSVal(ped.pos,ped.dir)??ped.pos+ped.dir*20;
+    if(sp0){ped.goal={x:sp0.x,z:sp0.z,k:sp0.k,r:sp0.r};ped.stage='go';ped.direct=false;ped.roam=null;}
     scene.add(P.g);
     peds.push(ped);
   }
@@ -1361,6 +1371,13 @@ function pedPush(p,px,pz,f){
   f=f===undefined?0.3:f;
   if(p.axis==='z'){p.line+=px*f;p.pos+=pz;p.P.g.position.x+=px*f;p.P.g.position.z+=pz;}
   else{p.pos+=px;p.line+=pz*f;p.P.g.position.x+=px;p.P.g.position.z+=pz*f;}
+}
+function turnPed(p,axis,dir){
+  const g=p.P.g.position;
+  const w=Math.sin(p.wob+performance.now()*0.001)*0.4;
+  p.axis=axis;p.dir=dir;p.off=0;
+  if(axis==='z'){p.pos=g.z;p.line=g.x-w;}
+  else{p.pos=g.x;p.line=g.z-w;}
 }
 function pedCorridor(px,pz,axis,dir){
   const latIsX=axis==='z';
@@ -1393,6 +1410,7 @@ function pedCorridor(px,pz,axis,dir){
 function pedAvoid(p,dt){
   const g=p.P.g.position;
   const hit=pedCorridor(g.x,g.z,p.axis,p.dir);
+  if(hit&&!hit.car&&hit.d<0.6)p.atT=(p.atT||0)+dt;else p.atT=0;
   if(hit){
     if(hit.car&&hit.d<3.0&&hit.cv>0.5){
       p.standT=0;
@@ -1418,13 +1436,132 @@ function pedAvoid(p,dt){
     p.slow=hit.d<1.15?0.3:1;
     if(hit.d<0.9&&Math.abs(p.off||0)>2.9){
       p.blockT=(p.blockT||0)+dt;
-      if(p.blockT>2){p.dir=-p.dir;p.off=0;p.blockT=0;p.slow=1;}
+      if(p.blockT>2){p.line+=p.off;p.off=0;p.blockT=0;p.slow=1;if(p.goal)p.replanFlag=true;else p.dir=-p.dir;}
     }else p.blockT=0;
   }else{
     p.standT=Math.max(0,(p.standT||0)-dt*0.5);
     p.off=lerp(p.off||0,0,Math.min(1,dt*2.5));
     p.slow=1;
   }
+}
+function nearbySpots(px,pz,r){
+  const pcx=Math.round(px/CELL),pcz=Math.round(pz/CELL),out=[];
+  for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
+    const e=chunks.get((pcx+dx)+','+(pcz+dz));
+    if(!e||!e.spots)continue;
+    for(const s of e.spots){
+      const d=Math.hypot(s.x-px,s.z-pz);
+      if(d<r)out.push(s);
+    }
+  }
+  return out;
+}
+function pickGoalSpot(px,pz,exc){
+  const list=nearbySpots(px,pz,60);
+  let tot=0;const ws=[];
+  for(const s of list){
+    if(exc&&Math.abs(s.x-exc.x)<1&&Math.abs(s.z-exc.z)<1)continue;
+    const d=Math.hypot(s.x-px,s.z-pz);
+    const w=1/(8+d);
+    ws.push([s,w]);tot+=w;
+  }
+  if(!tot)return null;
+  let r=Math.random()*tot;
+  for(const e of ws){r-=e[1];if(r<=0)return e[0];}
+  return ws[0][0];
+}
+function goalUpdate(p,dt){
+  const g=p.P.g.position;
+  if(p.stage==='stand'){
+    p.slow=0;
+    if(p.back>0)return;
+    p.off=lerp(p.off||0,0,Math.min(1,dt*3));
+    p.standLeft-=dt;
+    if(p.standLeft<=0){
+      const s=pickGoalSpot(g.x,g.z,p.goal);
+      if(s){p.goal=s;p.stage='go';p.direct=false;p.replans=0;p.blockT=0;}
+      else p.standLeft=5;
+    }
+    return;
+  }
+  const dx=p.goal.x-g.x,dz=p.goal.z-g.z;
+  const dist=Math.hypot(dx,dz);
+  if(!p.direct&&dist<18)p.direct=true;
+  if(p.direct){
+    if(dist<p.goal.r||(p.atT>1&&dist<p.goal.r+4)||(p.noProgT>2&&dist<p.goal.r+6)){
+      p.stage='stand';
+      let crowd=0;
+      for(const q of peds){
+        if(q===p)continue;
+        const qx=q.P.g.position.x-p.goal.x,qz=q.P.g.position.z-p.goal.z;
+        if(qx*qx+qz*qz<25)crowd++;
+      }
+      const base=2*Math.pow(150,Math.random());
+      p.standLeft=Math.min(300,Math.max(2,base*clamp(1.7-0.18*crowd,0.3,1.7)));
+      p.slow=0;p.off=0;p.blockT=0;
+      return;
+    }
+    if(dist<(p.lastD??1e9)-0.05){p.lastD=dist;p.noProgT=0;}
+    else p.noProgT=(p.noProgT||0)+dt;
+    if(p.noProgT>6){
+      p.noProgT=0;p.lastD=1e9;
+      p.replans=(p.replans||0)+1;
+      if(p.replans>2){
+        const s=pickGoalSpot(g.x,g.z,null);
+        if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.replans=0;p.direct=false;}
+        else p.goal=null;
+        return;
+      }
+      p.direct=false;
+      p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+      return;
+    }
+    if(p.atT>1){
+      p.blockT=(p.blockT||0)+dt;
+      if(p.blockT>2){
+        p.blockT=0;
+        p.replans=(p.replans||0)+1;
+        if(p.replans>2){
+          const s=pickGoalSpot(g.x,g.z,null);
+          if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.replans=0;p.direct=false;}
+          else p.goal=null;
+          return;
+        }
+        p.direct=false;
+        p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+        return;
+      }
+    }else p.blockT=0;
+    if(Math.abs(dx)>Math.abs(dz)+1.5){
+      if(p.axis!=='x')turnPed(p,'x',dx>=0?1:-1);
+      p.dir=dx>=0?1:-1;
+      p.line=lerp(p.line,g.z,Math.min(1,dt*1.5));
+    }else if(Math.abs(dz)>Math.abs(dx)+1.5){
+      if(p.axis!=='z')turnPed(p,'z',dz>=0?1:-1);
+      p.dir=dz>=0?1:-1;
+      p.line=lerp(p.line,g.x,Math.min(1,dt*1.5));
+    }else if(p.axis==='x'){p.dir=dx>=0?1:-1;p.line=lerp(p.line,g.z,Math.min(1,dt*1.5));}
+    else{p.dir=dz>=0?1:-1;p.line=lerp(p.line,g.x,Math.min(1,dt*1.5));}
+    if(p.slow===1&&!p.replanFlag)p.replans=Math.max(0,(p.replans||0)-dt*0.2);
+    return;
+  }
+  if(p.replanFlag){
+    p.replanFlag=false;
+    p.replans=(p.replans||0)+1;
+    if(p.slow===1)p.replans=Math.max(0,(p.replans||0)-dt*0.2);
+    if(p.replans>2){
+      const s=pickGoalSpot(g.x,g.z,null);
+      if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.replans=0;p.direct=false;}
+      else p.goal=null;
+      return;
+    }
+    const wasZ=p.axis==='z';
+    const crossG=wasZ?p.goal.x:p.goal.z;
+    const gm=p.P.g.position;
+    turnPed(p,wasZ?'x':'z',(crossG-(wasZ?gm.x:gm.z))>=0?1:-1);
+    p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+    p.blockT=0;
+  }else if(p.slow===1)p.replans=Math.max(0,(p.replans||0)-dt*0.2);
 }
 function pedObstaclePush(p){
   const g=p.P.g.position;
@@ -1444,30 +1581,57 @@ function updatePeds(dt){
   for(let i=peds.length-1;i>=0;i--){
     const p=peds[i];
     pedAvoid(p,dt);
+    if(p.goal)goalUpdate(p,dt);
+    else if(!p.roam){
+      p.tryG=(p.tryG||0)+dt;
+      if(p.tryG>2){
+        p.tryG=0;
+        const s=pickGoalSpot(p.P.g.position.x,p.P.g.position.z,null);
+        if(s){p.goal=s;p.stage='go';p.direct=false;}
+      }
+    }
     let adv=p.dir*p.speed*dt*(p.slow??1);
     if(p.back>0){p.back-=dt;adv=-p.dir*p.speed*0.6*dt;}
+    if(p.goal&&p.stage==='stand'&&p.back<=0)adv=0;
     p.pos+=adv;
     if(p.roam){
       const c=p.axis==='z'?p.roam.z:p.roam.x;
       if(p.dir>0&&p.pos>c+p.roam.r)p.dir=-1;
       else if(p.dir<0&&p.pos<c-p.roam.r)p.dir=1;
-    }else if(p.dir*(p.pos-p.node)>0){
-      if(Math.random()<0.4){
-        const tmp=p.line;
-        p.line=snapS(p.pos);
-        p.pos=tmp+(Math.random()*1.6-0.8);
-        p.axis=p.axis==='z'?'x':'z';
-        p.dir=Math.random()<0.5?1:-1;
+    }else if(p.goal){
+      if(!p.direct&&(Math.abs(p.node)>1e8||Math.abs(p.node-p.pos)>200))p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+      if(!p.direct&&p.dir*(p.pos-p.node)>0){
+        const alongG=p.axis==='z'?p.goal.z:p.goal.x;
+        const crossG=p.axis==='z'?p.goal.x:p.goal.z;
+        const remAlong=Math.abs(alongG-p.pos);
+        const remCross=Math.abs(crossG-p.line);
+        const ahead=(alongG-p.pos)*p.dir>0;
+        if(remCross>remAlong+1||(!ahead&&remCross>0.6)){
+          const wasZ=p.axis==='z';
+          const g=p.P.g.position;
+          turnPed(p,wasZ?'x':'z',(crossG-(wasZ?g.x:g.z))>=0?1:-1);
+          p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+        }else if(ahead){
+          p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+        }else{
+          p.dir=-p.dir;
+          p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+        }
       }
+    }else if(p.dir*(p.pos-p.node)>0){
+      if(Math.random()<0.4)turnPed(p,p.axis==='z'?'x':'z',Math.random()<0.5?1:-1);
       p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
     }
+    if(p.goal&&!p.direct)p.line=lerp(p.line,snapS(p.line),Math.min(1,dt*1.2));
+    const standing=p.goal&&p.stage==='stand'&&!(p.back>0);
     const w=Math.sin(p.wob+performance.now()*0.001)*0.4+(p.off||0);
     if(p.axis==='z'){p.P.g.position.set(p.line+w,0,p.pos);p.P.g.rotation.y=p.dir>0?0:Math.PI;}
     else{p.P.g.position.set(p.pos,0,p.line+w);p.P.g.rotation.y=p.dir>0?Math.PI/2:-Math.PI/2;}
+    if(standing)p.P.g.rotation.y=Math.atan2(p.goal.x-p.P.g.position.x,p.goal.z-p.P.g.position.z);
     pedObstaclePush(p);
-    p.t+=dt*p.speed*(p.kid?4.4:3.4);
+    if(!standing)p.t+=dt*p.speed*(p.kid?4.4:3.4);
     const s1=Math.sin(p.t),c1=Math.cos(p.t);
-    const legA=p.kid?0.62:0.45,armA=p.kid?0.75:0.4;
+    const legA=standing?0:(p.kid?0.62:0.45),armA=standing?0:(p.kid?0.75:0.4);
     if(p.P.legL){p.P.legL.rotation.x=s1*legA;p.P.legR.rotation.x=-s1*legA;}
     if(p.P.armL){p.P.armL.rotation.x=-s1*armA;p.P.armR.rotation.x=s1*armA;}
     if(p.kid)p.P.g.rotation.z=s1*0.06;
