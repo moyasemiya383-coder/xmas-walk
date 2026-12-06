@@ -1167,9 +1167,10 @@ function nearbyAABBs(px,pz){
   }
   return out;
 }
-function nearbyAnchors(px,pz){
+function nearbyAnchors(px,pz,R){
+  R=R||1;
   const pcx=Math.floor(px/CELL),pcz=Math.floor(pz/CELL),out=[];
-  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+  for(let dx=-R;dx<=R;dx++)for(let dz=-R;dz<=R;dz++){
     const e=chunks.get((pcx+dx)+','+(pcz+dz));
     if(e){const a=e.anchors;for(let i=0;i<a.length;i+=3)out.push([a[i],a[i+1],a[i+2]]);}
   }
@@ -2219,7 +2220,7 @@ scene.add(skyGroup);
   skyGroup.add(new THREE.Points(g,MAT_SKY_PTS));
 }
 const dynLights=[];
-for(let i=0;i<6;i++){
+for(let i=0;i<12;i++){
   const l=new THREE.PointLight(0xffd9a0,0,30,1.8);
   scene.add(l);
   dynLights.push(l);
@@ -2230,22 +2231,22 @@ function updateDynLights(dt){
   if(lightTimer<=0){
     lightTimer=0.5;
     const cand=[];
-    const anchors=nearbyAnchors(player.x,player.z);
+    const anchors=nearbyAnchors(player.x,player.z,2);
     for(const a of anchors){
       const dx=a[0]-player.x,dz=a[2]-player.z,d2=dx*dx+dz*dz;
-      if(d2<1156)cand.push({x:a[0],y:a[1],z:a[2],d2,claimed:false});
+      if(d2<10000)cand.push({x:a[0],y:a[1],z:a[2],d2,claimed:false});
     }
     for(const c of cars){
       const wx=c.g.position.x,wz=c.g.position.z;
       const dx=wx-player.x,dz=wz-player.z,d2=dx*dx+dz*dz;
-      if(d2<1156)cand.push({x:wx,y:1.2,z:wz,d2,claimed:false});
+      if(d2<10000)cand.push({x:wx,y:1.2,z:wz,d2,claimed:false});
     }
     cand.sort((p,q)=>p.d2-q.d2);
     for(const l of dynLights){
       const t=l.userData.t;
       if(t){
         const dx=t.x-player.x,dz=t.z-player.z;
-        if(dx*dx+dz*dz<1600){
+        if(dx*dx+dz*dz<12100){
           for(const c of cand){if(!c.claimed&&(c.x-t.x)*(c.x-t.x)+(c.z-t.z)*(c.z-t.z)<1){c.claimed=true;break;}}
         }else l.userData.t=null;
       }
@@ -2266,7 +2267,7 @@ function updateDynLights(dt){
     let tgt=0;
     if(t){
       const d=Math.hypot(t.x-player.x,t.z-player.z);
-      tgt=52*clamp(1-(d-12)/20,0,1);
+      tgt=52*clamp(1-(d-70)/30,0,1);
     }
     l.intensity=lerp(l.intensity,tgt,Math.min(1,dt*1.8));
     if(l.intensity<0.4&&tgt===0)l.intensity=0;
