@@ -2263,6 +2263,7 @@ function setAuto(on){
     autoLook.mode='fwd';
     autoWalk.blendT=0;
     autoWalk.lat0=autoWalk.axis==='z'?player.x:player.z;
+    autoWalk.blendV=0;autoWalk.slowS=0;
   }
 }
 function updateAutoWalk(dt){
@@ -2271,13 +2272,17 @@ function updateAutoWalk(dt){
   if(hit){
     const lc=autoWalk.axis==='z'?player.x:player.z;
     const tgt=Math.abs(lc-hit.l1)<Math.abs(hit.l2-lc)?hit.l1-0.65:hit.l2+0.65;
-    autoWalk.off=clamp((autoWalk.off||0)+clamp(tgt-lc,-1,1)*dt*2.0,-3.2,3.2);
+    autoWalk.off=clamp((autoWalk.off||0)+clamp(tgt-lc,-1,1)*dt*2.6,-3.2,3.2);
     autoWalk.slow=hit.d<1.2?0.3:1;
   }else{
     autoWalk.off=lerp(autoWalk.off||0,0,Math.min(1,dt*2));
     autoWalk.slow=1;
   }
-  autoWalk.pos+=autoWalk.dir*spd*dt*(autoWalk.slow||1);
+  autoWalk.slowS=autoWalk.slowS===undefined?(autoWalk.slow||1):lerp(autoWalk.slowS,autoWalk.slow||1,Math.min(1,dt*12));
+  const bv=(autoWalk.blendV===undefined?1:Math.min(1,autoWalk.blendV+dt/1.2));
+  autoWalk.blendV=bv;
+  const spdK=bv<1?bv*bv*(3-2*bv):1;
+  autoWalk.pos+=autoWalk.dir*spd*dt*spdK*(autoWalk.slowS===undefined?(autoWalk.slow||1):autoWalk.slowS);
   if(autoWalk.dir*(autoWalk.pos-autoWalk.node)>0){
     if(Math.random()<0.45){
       const tmp=autoWalk.line;
@@ -2330,7 +2335,7 @@ function updateAutoWalk(dt){
   const ycap=dt*(bt<1?0.9:1.6);
   player.yaw+=clamp(ny-player.yaw,-ycap,ycap);
   player.pitch=lerp(player.pitch,Math.sin(performance.now()*0.0004)*0.04,dt*0.5);
-  player.bob+=dt*6;
+  player.bob+=dt*6*spdK;
 }
 function collide(px,pz,r){
   const boxes=nearbyAABBs(px,pz);
