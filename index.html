@@ -184,6 +184,7 @@ const MAT_SNOWY=makeGlowMat(0.0,0.95);
 
 const MAT_SOLID=new THREE.MeshLambertMaterial({vertexColors:true});
 const MAT_EMISSIVE=new THREE.MeshBasicMaterial({vertexColors:true});
+const MAT_POOL=new THREE.MeshBasicMaterial({vertexColors:true,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false});
 
 // ═══════════════════ SHARED GEOMETRY ═══════════════════
 const BOX=new THREE.BoxGeometry(1,1,1);
@@ -193,6 +194,7 @@ const CYL5=new THREE.CylinderGeometry(1,1,1,5);
 const CONE6=new THREE.ConeGeometry(1,1,6);
 const CONE4=new THREE.ConeGeometry(1,1,4);
 const SPH=new THREE.SphereGeometry(1,6,5);
+const CIRC=new THREE.CircleGeometry(1,14);
 const _m4=new THREE.Matrix4(),_q=new THREE.Quaternion(),_v3=new THREE.Vector3(),_s3=new THREE.Vector3();
 const YQ=new THREE.Quaternion();
 
@@ -213,6 +215,23 @@ function push(list,geo,color,x,y,z,ry,sx,sy,sz){
   }
   g.setAttribute('color',new THREE.BufferAttribute(arr,3));
   list.push(g);
+}
+// Статичное пятно света на земле (additive, видно издалека)
+function poolLight(B,x,z,r,hex){
+  const g=CIRC.clone();
+  g.rotateX(-Math.PI/2);
+  const pos=g.attributes.position,n=pos.count;
+  const c=new THREE.Color(hex);
+  const arr=new Float32Array(n*3);
+  for(let i=0;i<n;i++){
+    const t=Math.min(1,Math.hypot(pos.getX(i),pos.getZ(i)));
+    const f=(1-t)*(1-t)*0.85;
+    arr[i*3]=c.r*f;arr[i*3+1]=c.g*f;arr[i*3+2]=c.b*f;
+  }
+  g.setAttribute('color',new THREE.BufferAttribute(arr,3));
+  _m4.compose(new THREE.Vector3(x,0.17,z),YQ,_s3.set(r,1,r));
+  g.applyMatrix4(_m4);
+  B.pool.push(g);
 }
 // Плоская "накладка" (разметка, снег, отражения)
 function pushFlat(list,color,x,y,z,sx,sz,ry){
@@ -278,7 +297,7 @@ function isPedZ(k,xs){
 }
 
 // ═══════════════════ BUILDER CONTEXT ═══════════════════
-function newB(){return {solid:[],emi:[],pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
+function newB(){return {solid:[],emi:[],pool:[],pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
 // ёлки не должны перекрывать фонари: trees=[x,z,r] (радиус кроны), anchors=[x,y,z] (фонари y<5)
 function treeBlockedByLamps(B,x,z,rad){
   const rr=rad+0.9;
@@ -311,6 +330,7 @@ function smallLamp(B,x,z){
   push(B.solid,CYL5,0x2a3a30,x,1.4,z,0,0.07,2.8,0.07);
   push(B.emi,SPH,WARM,x,2.9,z,0,0.14,0.14,0.14);
   pt(B,x,3.0,z,WARM,2.7);
+  poolLight(B,x,z,3.4,0x4a3c22);
   anchor(B,x,2.8,z);
 }
 function regSpot(B,x,z,kind,hx,hz){
@@ -356,6 +376,7 @@ function lampPost(B,x,z,rng){
   push(B.solid,CYL5,0x2a3a30,x,1.9,z,0,0.09,3.8,0.09);
   push(B.solid,CYL5,0x2a3a30,x,3.8,z,0,0.22,0.18,0.22);
   push(B.emi,SPH,WARM,x,3.85,z,0,0.16,0.16,0.16);
+  poolLight(B,x,z,5.5,0x5a4929);
   pt(B,x,3.95,z,WARM,3.1);
   pt(B,x,3.95,z,WARM2,1.3);
   anchor(B,x,3.8,z);
@@ -1108,6 +1129,7 @@ function buildChunk(ix,iz){
   for(const a of B.aabbs)obstAdd(a);
   if(B.solid.length){const g=mergeGeos(B.solid);const m=new THREE.Mesh(g,MAT_SOLID);chunkGroup.add(m);entry.meshes.push(m);}
   if(B.emi.length){const g=mergeGeos(B.emi);const m=new THREE.Mesh(g,MAT_EMISSIVE);chunkGroup.add(m);entry.meshes.push(m);}
+  if(B.pool.length){const g=mergeGeos(B.pool);const m=new THREE.Mesh(g,MAT_POOL);chunkGroup.add(m);entry.meshes.push(m);}
   if(B.pp.length){
     const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(B.pp,3));
@@ -2228,40 +2250,33 @@ for(let i=0;i<12;i++){
 let lightTimer=0;
 function updateDynLights(dt){
   lightTimer-=dt;
-  const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
   if(lightTimer<=0){
     lightTimer=0.5;
     const cand=[];
     const anchors=nearbyAnchors(player.x,player.z,2);
     for(const a of anchors){
+      if(a[1]>=5)continue;
       const dx=a[0]-player.x,dz=a[2]-player.z,d2=dx*dx+dz*dz;
-      if(d2<10000)cand.push({x:a[0],y:a[1],z:a[2],d2,claimed:false});
+      if(d2<3600)cand.push({x:a[0],y:a[1],z:a[2],d2,claimed:false});
     }
     for(const c of cars){
       const wx=c.g.position.x,wz=c.g.position.z;
       const dx=wx-player.x,dz=wz-player.z,d2=dx*dx+dz*dz;
-      if(d2<10000)cand.push({x:wx,y:1.2,z:wz,d2,claimed:false,car:c});
+      if(d2<3600)cand.push({x:wx,y:1.2,z:wz,d2,claimed:false,car:c});
     }
-    for(const c of cand){
-      const d=Math.sqrt(c.d2)+1e-6;
-      const fwd=(c.x-player.x)*fx+(c.z-player.z)*fz;
-      c.score=c.d2*(1-0.9*Math.max(0,fwd/d));
-    }
-    cand.sort((p,q)=>p.score-q.score);
+    cand.sort((p,q)=>(p.d2-q.d2)||((q.car?1:0)-(p.car?1:0)));
     for(const l of dynLights){
       const t=l.userData.t;
       if(!t)continue;
       const dx=t.x-player.x,dz=t.z-player.z;
       const d2v=dx*dx+dz*dz;
-      const fwd=(dx*fx+dz*fz)/Math.sqrt(d2v+1e-6);
-      const keep=d2v<3025||(d2v<12100&&fwd>0.25);
       let n=null;
       if(t.car){
         for(const c of cand){if(c.car===t.car){n=c;break;}}
       }else{
         for(const c of cand){if(!c.car&&!c.claimed&&(c.x-t.x)*(c.x-t.x)+(c.z-t.z)*(c.z-t.z)<1){n=c;break;}}
       }
-      if(n&&keep){n.claimed=true;l.userData.t=n;}
+      if(n&&d2v<4900){n.claimed=true;l.userData.t=n;}
       else l.userData.t=null;
     }
     for(const l of dynLights){
@@ -2271,7 +2286,6 @@ function updateDynLights(dt){
         c.claimed=true;
         l.userData.t=c;
         l.position.set(c.x,c.y,c.z);
-        l.intensity=0;
         break;
       }
     }
@@ -2281,9 +2295,9 @@ function updateDynLights(dt){
     let tgt=0;
     if(t){
       const d=Math.hypot(t.x-player.x,t.z-player.z);
-      tgt=52*clamp(1-(d-80)/20,0,1);
+      tgt=52*clamp(1-(d-30)/15,0,1);
     }
-    l.intensity=lerp(l.intensity,tgt,Math.min(1,dt*1.8));
+    l.intensity=lerp(l.intensity,tgt,Math.min(1,dt*2));
     if(l.intensity<0.4&&tgt===0)l.intensity=0;
     if(t&&l.intensity>0.4){
       l.position.x=lerp(l.position.x,t.x,0.25);
