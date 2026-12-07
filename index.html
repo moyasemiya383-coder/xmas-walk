@@ -2320,7 +2320,7 @@ function setAuto(on){
   autoMode=on;
   el.topright.classList.toggle('hidden',on);
   el.autoBadge.classList.toggle('show',on);
-  if(on)reqWake();else relWake();
+  if(on){reqWake();startNoSleep();}else{relWake();stopNoSleep();}
   if(!on){
     lastActivity=performance.now();
     showHelp(3000);
@@ -2467,8 +2467,10 @@ function collidePlayerCars(){
 const keys={};
 let started=false;
 function activity(){lastActivity=performance.now();if(autoMode&&!wakeLock)reqWake();}
-let wakeLock=null;
+let wakeLock=null,wakeTry=0;
 async function reqWake(){
+  if(wakeLock||performance.now()-wakeTry<4000)return;
+  wakeTry=performance.now();
   try{
     if('wakeLock' in navigator){
       wakeLock=await navigator.wakeLock.request('screen');
@@ -2477,7 +2479,27 @@ async function reqWake(){
   }catch(e){}
 }
 function relWake(){if(wakeLock){try{wakeLock.release();}catch(e){}wakeLock=null;}}
-if(document.addEventListener)document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&autoMode)reqWake();});
+// запасной вариант для браузеров без Wake Lock (старый iOS): беззвучное видео не даёт экрану погаснуть
+let noSleepV=null,noSleepTry=0;
+function startNoSleep(){
+  if('wakeLock' in navigator)return;
+  if(noSleepV){if(noSleepV.paused)noSleepV.play().catch(()=>{});return;}
+  if(performance.now()-noSleepTry<4000)return;
+  noSleepTry=performance.now();
+  try{
+    const c=document.createElement('canvas');c.width=c.height=16;
+    c.getContext('2d').fillRect(0,0,16,16);
+    const v=document.createElement('video');
+    v.setAttribute('playsinline','');v.muted=true;v.loop=true;
+    v.srcObject=c.captureStream(10);
+    v.style.cssText='position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0.01;pointer-events:none;';
+    document.body.appendChild(v);
+    v.play().catch(()=>{});
+    noSleepV=v;
+  }catch(e){}
+}
+function stopNoSleep(){if(noSleepV){try{noSleepV.pause();}catch(e){}}}
+if(document.addEventListener)document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&autoMode){reqWake();startNoSleep();}});
 function lockPortrait(){
   try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('portrait').catch(()=>{});}catch(e){}
 }
@@ -2681,7 +2703,7 @@ function loop(now){
     if(autoMode)setAuto(false);
   }
   if(!autoMode&&now-lastActivity>CFG.idle*1000)setAuto(true);
-  if(autoMode)updateAutoWalk(dt);
+  if(autoMode){updateAutoWalk(dt);reqWake();startNoSleep();}
   else updateManual(dt,mvx,mvz);
   if(autoMode)collidePlayerCars();
   camera.position.set(player.x,EYE+Math.sin(player.bob)*0.045,player.z);
@@ -2731,6 +2753,7 @@ function boot(){
     el.autoBadge.classList.add('show');
     initAudio();
     if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});
+    reqWake();startNoSleep();
     requestAnimationFrame(loop);
   };
   addEventListener('pointerdown',startGame);
