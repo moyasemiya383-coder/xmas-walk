@@ -60,6 +60,11 @@
     <div class="row"><span>Авто-простой, с</span><input type="range" min="3" max="30" value="10" data-k="idle"/><span class="val" data-for="idle">10</span></div>
     <div class="row"><span>Скорость</span><input type="range" min="2" max="14" step="0.5" value="7" data-k="moveSpeed"/><span class="val" data-for="moveSpeed">7</span></div>
     <div class="row"><span>Показывать FPS</span><div class="switch" data-k="fps"></div></div>
+    <h2 style="margin-top:14px;font-size:14px;">Производительность</h2>
+    <div class="row"><span>Разрешение буфера</span><input type="range" min="0" max="4" step="1" data-k="resIdx"/><span class="val" data-for="resIdx">100%</span></div>
+    <div class="row"><span>Дальность прорисовки</span><input type="range" min="0" max="2" step="1" data-k="distIdx"/><span class="val" data-for="distIdx">Далеко</span></div>
+    <div class="row"><span>Динамические света</span><input type="range" min="0" max="12" step="2" data-k="lightN"/><span class="val" data-for="lightN">12</span></div>
+    <div class="row"><span>Снегопад</span><input type="range" min="0" max="2" step="1" data-k="snowIdx"/><span class="val" data-for="snowIdx">Много</span></div>
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
@@ -149,6 +154,14 @@ function mergeGeos(geos){
 const LS_KEY='xmaswalk.v7';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
+const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
+if(CFG.resIdx===undefined)CFG.resIdx=WEAK_DEV?2:0;
+if(CFG.distIdx===undefined)CFG.distIdx=0;
+if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
+if(CFG.snowIdx===undefined)CFG.snowIdx=WEAK_DEV?1:0;
+const RES_PCTS=[100,75,50,33,25];
+const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:6},{far:190,fog:0.024,R:2,farR:4},{far:130,fog:0.030,R:1,farR:3}];
+const SNOW_PCTS=[1200,600,300];
 const saveCFG=()=>{try{localStorage.setItem(LS_KEY,JSON.stringify(CFG));}catch(e){}};
 
 // ═══════════════════ RENDERER / SCENE ═══════════════════
@@ -160,10 +173,8 @@ try{
   showFatal('WebGL недоступен на этом устройстве: '+e.message);
   throw e;
 }
-const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
-let resScale=WEAK_DEV?0.8:1.0;
-const RES_MAX=WEAK_DEV?1.0:1.3;
-const applyRes=()=>renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,RES_MAX)*resScale);
+let resScale=1;
+const applyRes=()=>renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.3)*(RES_PCTS[nnz(CFG.resIdx,0)]??100)/100*resScale);
 applyRes();
 renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -311,7 +322,7 @@ const CORE=CELL-ROAD_W-2*(SW_W+CURB_W); // 20
 const HC=CORE/2;                        // 10
 const SW_MID=HC+SW_W/2;                 // 11.5 — ось тротуара
 const CURB_MID=HC+SW_W+CURB_W/2;        // 13.5 — бордюрная полоса, на ней стоят столбы
-const R=3;                              // радиус чанков (бесконечная генерация по ходу)
+let R=3;                                // радиус чанков (меняется настройкой дальности)
 const SNOW_TOP=0xdfe8f8, ASPH=0x454b58, ASPH2=0x3c4250;
 
 // ── Типы ячеек (детерминированные, мир бесконечен во все стороны) ──
@@ -1164,7 +1175,7 @@ const chunks=new Map();
 const chunkGroup=new THREE.Group();
 // ═════════ ДАЛЬНИЙ СЛОЙ ОГНЕЙ (гирлянды и фонари до горизонта) ═════════
 // те же детерминированные генераторы, но в режиме farMode: крупные боксы зданий + glow-точки, без мелких деталей
-const FAR_R=6;
+let FAR_R=6;
 const GLOW_VERT_FAR=`
 attribute float size; attribute vec3 pcolor;
 varying vec3 vColor; varying float vFog;
@@ -2395,15 +2406,14 @@ scene.add(skyGroup);
   skyGroup.add(new THREE.Points(g,MAT_SKY_PTS));
 }
 const dynLights=[];
-const DYN_N=WEAK_DEV?6:12;
-const DYN_DIST=WEAK_DEV?22:30;
-for(let i=0;i<DYN_N;i++){
-  const l=new THREE.PointLight(0xffd9a0,0,DYN_DIST,1.8);
+for(let i=0;i<12;i++){
+  const l=new THREE.PointLight(0xffd9a0,0,30,1.8);
   scene.add(l);
   dynLights.push(l);
 }
 let lightTimer=0;
 function updateDynLights(dt){
+  const LIM=clamp(CFG.lightN|0,0,12);
   lightTimer-=dt;
   if(lightTimer<=0){
     lightTimer=0.5;
@@ -2420,7 +2430,9 @@ function updateDynLights(dt){
       if(d2<3600)cand.push({x:wx,y:1.2,z:wz,d2,claimed:false,car:c});
     }
     cand.sort((p,q)=>(p.d2-q.d2)||((q.car?1:0)-(p.car?1:0)));
-    for(const l of dynLights){
+    for(let li=0;li<dynLights.length;li++){
+      const l=dynLights[li];
+      if(li>=LIM){l.userData.t=null;continue;}
       const t=l.userData.t;
       if(!t)continue;
       const dx=t.x-player.x,dz=t.z-player.z;
@@ -2434,7 +2446,9 @@ function updateDynLights(dt){
       if(n&&d2v<4900){n.claimed=true;l.userData.t=n;}
       else l.userData.t=null;
     }
-    for(const l of dynLights){
+    for(let li=0;li<dynLights.length;li++){
+      const l=dynLights[li];
+      if(li>=LIM)continue;
       if(l.userData.t)continue;
       for(const c of cand){
         if(c.claimed)continue;
@@ -2445,7 +2459,10 @@ function updateDynLights(dt){
       }
     }
   }
-  for(const l of dynLights){
+  for(let li=0;li<dynLights.length;li++){
+    const l=dynLights[li];
+    if(li>=LIM){l.visible=false;l.intensity=0;continue;}
+    l.visible=true;
     const t=l.userData.t;
     let tgt=0;
     if(t){
@@ -2816,6 +2833,18 @@ function applySettings(){
   snowOn=CFG.snow;
   if(masterGain)masterGain.gain.value=CFG.music?CFG.vol/100*0.5:0;
   el.fpsHud.style.display=CFG.fps?'block':'none';
+  applyRes();
+  const dp=DIST_PRESETS[clamp(nnz(CFG.distIdx,0),0,2)]||DIST_PRESETS[0];
+  R=dp.R;FAR_R=dp.farR;
+  camera.far=dp.far;
+  camera.updateProjectionMatrix();
+  scene.fog.density=dp.fog;
+  const sn=snowOn?(SNOW_PCTS[clamp(nnz(CFG.snowIdx,0),0,2)]??1200):0;
+  snowGeo.setDrawRange(0,sn);
+  const setLabel=(k,txt)=>{const v=document.querySelector('.val[data-for="'+k+'"]');if(v)v.textContent=txt;};
+  setLabel('resIdx',RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)]+'%');
+  setLabel('distIdx',['Далеко','Средне','Близко'][clamp(nnz(CFG.distIdx,0),0,2)]);
+  setLabel('snowIdx',['Много','Средне','Мало'][clamp(nnz(CFG.snowIdx,0),0,2)]);
 }
 document.querySelectorAll('.switch').forEach(sw=>{
   const k=sw.dataset.k;
