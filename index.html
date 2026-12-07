@@ -165,7 +165,7 @@ if(CFG.distIdx===undefined)CFG.distIdx=0;
 if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
 if(CFG.snowIdx===undefined)CFG.snowIdx=WEAK_DEV?1:0;
 const RES_PCTS=[150,125,100,75,50,33,25];
-const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:6},{far:190,fog:0.024,R:2,farR:4},{far:130,fog:0.030,R:1,farR:3}];
+const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:6},{far:190,fog:0.024,R:2,farR:4},{far:140,fog:0.030,R:1,farR:3}];
 const SNOW_PCTS=[1200,600,300];
 const saveCFG=()=>{try{localStorage.setItem(LS_KEY,JSON.stringify(CFG));}catch(e){}};
 
@@ -1204,15 +1204,22 @@ const MAT_FAR_PTS=new THREE.ShaderMaterial({
 });
 const farGroup=new THREE.Group();
 scene.add(farGroup);
-// материал дальней геометрии: туман ослаблен ×0.12, плавное появление за границей реальных чанков и растворение у far-плоскости
+// материал дальней геометрии: плавное «проявление из тумана» — у границы чанков туман как у реальных,
+// дальше ослабляется до ×0.12 (силуэты в дымке), у far-плоскости растворение. uInner/uOuter зависят от дальности
 const MAT_SOLID_FAR=new THREE.MeshLambertMaterial({vertexColors:true,transparent:true});
 MAT_SOLID_FAR.onBeforeCompile=s=>{
-  s.fragmentShader=s.fragmentShader.replace('#include <fog_fragment>',
+  const dp0=DIST_PRESETS[clamp(nnz(CFG.distIdx,0),0,2)]||DIST_PRESETS[0];
+  s.uniforms.uInner={value:dp0.R*CELL};
+  s.uniforms.uOuter={value:dp0.far-24};
+  s.fragmentShader='uniform float uInner;\nuniform float uOuter;\n'+s.fragmentShader.replace('#include <fog_fragment>',
 `#ifdef USE_FOG
   float fd=vFogDepth;
-  gl_FragColor.a*=smoothstep(148.0,180.0,fd)*(1.0-smoothstep(235.0,256.0,fd));
-  gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,clamp((1.0-exp(-fogDensity*fogDensity*fd*fd))*0.12,0.0,1.0));
+  float w=smoothstep(uInner,uInner+55.0,fd);
+  float fogW=mix(1.0,0.12,w);
+  gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,clamp((1.0-exp(-fogDensity*fogDensity*fd*fd))*fogW,0.0,1.0));
+  gl_FragColor.a*=(1.0-smoothstep(uOuter,uOuter+21.0,fd));
 #endif`);
+  MAT_SOLID_FAR.userData.shader=s;
 };
 const farLights=new Map();
 function buildFarLights(ix,iz){
@@ -2908,6 +2915,8 @@ function applySettings(){
   camera.far=dp.far;
   camera.updateProjectionMatrix();
   scene.fog.density=dp.fog;
+  const shm=MAT_SOLID_FAR.userData&&MAT_SOLID_FAR.userData.shader;
+  if(shm){shm.uniforms.uInner.value=dp.R*CELL;shm.uniforms.uOuter.value=dp.far-24;}
   const sn=snowOn?(SNOW_PCTS[clamp(nnz(CFG.snowIdx,0),0,2)]??1200):0;
   snowGeo.setDrawRange(0,sn);
   const setLabel=(k,txt)=>{const v=document.querySelector('.val[data-for="'+k+'"]');if(v)v.textContent=txt;};
