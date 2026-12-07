@@ -2961,6 +2961,10 @@ function loop(now){
     if(gAct){
       joyZone.style.left='70px';joyZone.style.top=(innerHeight-190)+'px';joyZone.style.opacity=1;
       joyKnob.style.transform='translate(calc(-50% + '+(clamp(gx,-1,1)*30).toFixed(1)+'px),calc(-50% + '+(clamp(gz,-1,1)*30).toFixed(1)+'px))';
+    }else if(!autoMode){
+      if(joyZone.style.left!=='70px'){joyZone.style.left='70px';joyZone.style.top=(innerHeight-190)+'px';}
+      joyZone.style.opacity=0.45;
+      joyKnob.style.transform='translate(-50%,-50%)';
     }else if(joyZone.style.opacity!=='0')joyZone.style.opacity=0;
   }
   const mvx=clamp(kx+joyVec[0]+gx,-1,1),mvz=clamp(kz+joyVec[1]+gz,-1,1);
