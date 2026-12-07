@@ -65,6 +65,27 @@
 </div>
 <div id="loader"><div id="loaderMsg">Зажигаем рождественские огни…</div><div class="bar"><div id="prog"></div></div></div>
 
+<script>
+(function(){
+  function fail(msg){
+    try{
+      var ld=document.getElementById('loader');
+      if(ld&&ld.classList.contains('hide'))return;
+      if(window.showFatal){window.showFatal(msg);return;}
+      var lm=document.getElementById('loaderMsg');
+      if(lm){lm.textContent='⚠ '+msg;lm.style.whiteSpace='pre-wrap';lm.style.fontSize='13px';lm.style.maxWidth='82vw';lm.style.textAlign='center';}
+    }catch(e){}
+  }
+  window.addEventListener('error',function(e){fail('Ошибка: '+(e&&e.message?e.message:'неизвестная'));});
+  window.addEventListener('unhandledrejection',function(e){fail('Ошибка загрузки: '+String(e&&e.reason||'неизвестная'));});
+  setTimeout(function(){
+    if(!window.__xmasBooted)fail('Загрузка идёт дольше обычного. Если сообщение не исчезнет — нет доступа к сети (нужен three.js с CDN) или браузер слишком стар для WebGL.');
+  },90000);
+  var ok=typeof HTMLScriptElement!=='undefined'&&HTMLScriptElement.supports&&HTMLScriptElement.supports('importmap');
+  if(!ok)document.write('<script src="https://unpkg.com/es-module-shims@1.8.3/dist/es-module-shims.js"><\/script>');
+})();
+</script>
+
 <script type="importmap">
 { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
 </script>
@@ -73,6 +94,17 @@
 
 import * as THREE from 'three';
 
+// Показ ошибки на экране загрузки (для ТВ-боксов и старых WebView без консоли)
+function showFatal(msg){
+  try{
+    const ld=document.getElementById('loader');
+    if(ld&&ld.classList.contains('hide'))return;
+    const lm=document.getElementById('loaderMsg');
+    if(lm){lm.textContent='⚠ '+msg;lm.style.whiteSpace='pre-wrap';lm.style.fontSize='13px';lm.style.maxWidth='82vw';lm.style.textAlign='center';}
+  }catch(e){}
+}
+window.showFatal=showFatal;
+
 // ═══════════════════ UTILS ═══════════════════
 const TAU = Math.PI*2;
 const rand = (a,b) => a + Math.random()*(b-a);
@@ -80,6 +112,7 @@ const irand = (a,b) => Math.floor(rand(a,b+1));
 const pick = (a,rng=Math.random) => a[Math.floor(rng()*a.length)];
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
 const lerp = (a,b,t) => a+(b-a)*t;
+const nnz=(v,d)=>v===null||v===undefined?d:v;
 function hash2i(x,y,s=0){
   let h=(Math.imul(x|0,73856093)^Math.imul(y|0,19349663)^Math.imul(s|0,83492791))>>>0;
   h=Math.imul(h^h>>>16,2246822519); h=Math.imul(h^h>>>13,3266489917);
@@ -122,8 +155,15 @@ const saveCFG=()=>{try{localStorage.setItem(LS_KEY,JSON.stringify(CFG));}catch(e
 
 // ═══════════════════ RENDERER / SCENE ═══════════════════
 const host=document.getElementById('game');
-const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.3));
+let renderer;
+try{
+  renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+}catch(e){
+  showFatal('WebGL недоступен на этом устройстве: '+e.message);
+  throw e;
+}
+const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,WEAK_DEV?1:1.3));
 renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -1557,7 +1597,7 @@ function spawnPedGroup(){
     const kid=family?rng()<0.5:rng()<0.15;
     const P=makePed(rng,kid);
     const ped={P,axis,line:line+rand(-0.5,0.5),pos:pos+i*1.1,dir,speed:speed*rand2(rng,0.9,1.1),t:rng()*10,node:0,wob:rng()*10,roam,kid,off:0,slow:1};
-    ped.node=nextSVal(ped.pos,ped.dir)??ped.pos+ped.dir*20;
+    ped.node=nnz(nextSVal(ped.pos,ped.dir),ped.pos+ped.dir*20);
     if(sp0){ped.goal={x:sp0.x,z:sp0.z,k:sp0.k,r:sp0.r};ped.stage='go';ped.direct=false;ped.roam=null;}
     scene.add(P.g);
     peds.push(ped);
@@ -1738,11 +1778,11 @@ function goalUpdate(p,dt){
   if(p.det){
     const ddx=p.det.x-g.x,ddz=p.det.z-g.z,dd=Math.hypot(ddx,ddz);
     p.detT=(p.detT||0)+dt;
-    if(dd<(p.detBest??1e9)-0.4){p.detBest=dd;p.detStallT=0;}else p.detStallT=(p.detStallT||0)+dt;
+    if(dd<(nnz(p.detBest,1e9))-0.4){p.detBest=dd;p.detStallT=0;}else p.detStallT=(p.detStallT||0)+dt;
     if(dd<1||p.detT>7||p.detStallT>2.5){
       p.det=null;p.detT=0;p.detBest=1e9;p.detStallT=0;p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;
       if(p.direct){p.noProgT=99;}
-      else{p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;p.blockT=0;}
+      else{p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);p.blockT=0;}
       return;
     }
     else{
@@ -1771,9 +1811,9 @@ function goalUpdate(p,dt){
       p.slow=0;p.line+=p.off;p.off=0;p.blockT=0;p.lastD=1e9;p.bestD=1e9;p.creepT=0;
       return;
     }
-    if(dist<(p.lastD??1e9)-0.05){p.lastD=dist;p.noProgT=0;}
+    if(dist<(nnz(p.lastD,1e9))-0.05){p.lastD=dist;p.noProgT=0;}
     else p.noProgT=(p.noProgT||0)+dt;
-    if(dist<(p.bestD??1e9)-0.6){p.bestD=dist;p.bestT=0;}
+    if(dist<(nnz(p.bestD,1e9))-0.6){p.bestD=dist;p.bestT=0;}
     else p.bestT=(p.bestT||0)+dt;
     if(p.slow!==1&&dist<p.goal.r+6)p.creepT=(p.creepT||0)+dt;else p.creepT=0;
     if(p.noProgT>6||p.bestT>9){
@@ -1789,7 +1829,7 @@ function goalUpdate(p,dt){
         return;
       }
       p.direct=false;
-      p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+      p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);
       return;
     }
     if(p.atT>1){
@@ -1807,7 +1847,7 @@ function goalUpdate(p,dt){
           return;
         }
         p.direct=false;
-        p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+        p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);
         return;
       }
     }else p.blockT=0;
@@ -1838,7 +1878,7 @@ function goalUpdate(p,dt){
     const crossG=wasZ?p.goal.x:p.goal.z;
     const gm=p.P.g.position;
     turnPed(p,wasZ?'x':'z',(crossG-(wasZ?gm.x:gm.z))>=0?1:-1);
-    p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+    p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);
     p.blockT=0;
   }else if(p.slow===1)p.replans=Math.max(0,(p.replans||0)-dt*0.2);
 }
@@ -1875,7 +1915,7 @@ function updatePeds(dt){
         p.det=null;p.detT=0;p.detBest=1e9;p.detStallT=0;p.blockT=0;p.hbT=0;
         p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;p.back=1.2;
         p.dir=-p.dir;
-        p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+        p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);
         if(p.safN>=3){
           const s=pickGoalSpot(gs.x,gs.z,null);
           if(s){p.goal=s;p.stage='go';p.direct=false;p.replans=0;}
@@ -1890,7 +1930,7 @@ function updatePeds(dt){
           p.det=null;p.detT=0;p.detBest=1e9;p.detStallT=0;p.blockT=0;p.hbT=0;
           const s=pickGoalSpot(gs.x,gs.z,null);
           if(s&&!(Math.abs(s.x-p.goal.x)<1&&Math.abs(s.z-p.goal.z)<1)){p.goal=s;p.direct=false;p.replans=0;p.lastD=1e9;p.bestD=1e9;p.noProgT=0;p.bestT=0;p.creepT=0;}
-          else{p.noProgT=99;p.replanFlag=true;p.back=1.2;p.dir=-p.dir;p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;}
+          else{p.noProgT=99;p.replanFlag=true;p.back=1.2;p.dir=-p.dir;p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);}
         }
       }else p.safS=0;
       p.safG=dg;
@@ -1910,7 +1950,7 @@ function updatePeds(dt){
         if(s){p.goal=s;p.stage='go';p.direct=false;}
       }
     }
-    let adv=p.dir*p.speed*dt*(p.slow??1);
+    let adv=p.dir*p.speed*dt*(nnz(p.slow,1));
     if(p.back>0){p.back-=dt;adv=-p.dir*p.speed*0.6*dt;}
     if(p.goal&&p.stage==='stand'&&p.back<=0)adv=0;
     p.pos+=adv;
@@ -1919,7 +1959,7 @@ function updatePeds(dt){
       if(p.dir>0&&p.pos>c+p.roam.r)p.dir=-1;
       else if(p.dir<0&&p.pos<c-p.roam.r)p.dir=1;
     }else if(p.goal){
-      if(!p.direct&&(Math.abs(p.node)>1e8||Math.abs(p.node-p.pos)>200))p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+      if(!p.direct&&(Math.abs(p.node)>1e8||Math.abs(p.node-p.pos)>200))p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);
       if(!p.direct&&p.dir*(p.pos-p.node)>0){
         const alongG=p.axis==='z'?p.goal.z:p.goal.x;
         const crossG=p.axis==='z'?p.goal.x:p.goal.z;
@@ -1930,17 +1970,17 @@ function updatePeds(dt){
           const wasZ=p.axis==='z';
           const g=p.P.g.position;
           turnPed(p,wasZ?'x':'z',(crossG-(wasZ?g.x:g.z))>=0?1:-1);
-          p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+          p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);
         }else if(ahead){
-          p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+          p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);
         }else{
           p.dir=-p.dir;
-          p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+          p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);
         }
       }
     }else if(p.dir*(p.pos-p.node)>0){
       if(Math.random()<0.4)turnPed(p,p.axis==='z'?'x':'z',Math.random()<0.5?1:-1);
-      p.node=nextSVal(p.pos,p.dir)??p.pos+p.dir*20;
+      p.node=nnz(nextSVal(p.pos,p.dir),p.pos+p.dir*20);
     }
     if(p.goal&&!p.direct&&p.stage!=='stand'&&!(p.yieldT>0))p.line=stepTo(p.line,snapS(p.line),p.speed*dt);
     const standing=(p.goal&&p.stage==='stand'&&!(p.back>0))||p.yieldT>0;
@@ -2436,7 +2476,7 @@ function setAuto(on){
     const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
     if(Math.abs(fx)>Math.abs(fz)){autoWalk.axis='x';autoWalk.line=snapS(player.z);autoWalk.pos=player.x;autoWalk.dir=fx>=0?1:-1;}
     else{autoWalk.axis='z';autoWalk.line=snapS(player.x);autoWalk.pos=player.z;autoWalk.dir=fz>=0?1:-1;}
-    autoWalk.node=nextSVal(autoWalk.pos,autoWalk.dir)??autoWalk.pos+autoWalk.dir*20;
+    autoWalk.node=nnz(nextSVal(autoWalk.pos,autoWalk.dir),autoWalk.pos+autoWalk.dir*20);
     autoLook.mode='fwd';
     autoWalk.blendT=0;
     autoWalk.lat0=autoWalk.axis==='z'?player.x:player.z;
@@ -2484,7 +2524,7 @@ function updateAutoWalk(dt){
       autoWalk.blendDur=clamp(Math.abs(oldAlong-autoWalk.line)/(CFG.moveSpeed*0.5/1.5),1.6,12);
       autoWalk.hold=false;
     }
-    autoWalk.node=nextSVal(autoWalk.pos,autoWalk.dir)??autoWalk.pos+autoWalk.dir*20;
+    autoWalk.node=nnz(nextSVal(autoWalk.pos,autoWalk.dir),autoWalk.pos+autoWalk.dir*20);
   }
   const bt=autoWalk.hold?(autoWalk.blendT||0):Math.min(1,(autoWalk.blendT||0)+dt/(autoWalk.blendDur||1.6));
   autoWalk.blendT=bt;
@@ -2843,41 +2883,50 @@ const bootList=[];
 for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++)bootList.push([dx,dz]);
 const bootTotal=bootList.length;
 const bootMsgs=['Создание заснеженного города…','Развешиваем гирлянды…','Наряжаем ёлку…','Открываем рождественский базар…','Включаем фонари…'];
+let bootDone=false,pendingStart=false;
+const startGame=()=>{
+  if(started)return;
+  if(!bootDone){pendingStart=true;return;}
+  started=true;
+  el.loader.classList.remove('wait');
+  el.loader.classList.add('hide');
+  el.topright.classList.add('hidden');
+  el.autoBadge.classList.add('show');
+  initAudio();
+  if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});
+  reqWake();startNoSleep();
+  requestAnimationFrame(loop);
+};
+addEventListener('pointerdown',startGame);
+addEventListener('mousedown',startGame);
+addEventListener('touchstart',startGame,{passive:true});
+addEventListener('keydown',startGame);
+addEventListener('click',startGame);
+const gpActive=gp=>{
+  if(!gp||!gp.connected)return false;
+  if(gp.buttons)for(const b of gp.buttons)if(b&&(b.pressed||b.value>0.5))return true;
+  if(gp.axes)for(const a of gp.axes)if(Math.abs(a)>0.5)return true;
+  return false;
+};
+const gpPoll=setInterval(()=>{
+  if(started){clearInterval(gpPoll);return;}
+  const gps=navigator.getGamepads?navigator.getGamepads():[];
+  for(const gp of gps)if(gpActive(gp)){startGame();break;}
+},200);
 function boot(){
-  for(let i=0;i<3&&bootList.length;i++){
+  const t0=performance.now();
+  while(bootList.length&&performance.now()-t0<12){
     const [dx,dz]=bootList.shift();
-    buildChunk(dx,dz);
+    try{buildChunk(dx,dz);}catch(e){showFatal('Ошибка генерации города: '+e.message);throw e;}
   }
   el.prog.style.width=(100*(1-bootList.length/bootTotal))+'%';
   el.loaderMsg.textContent=bootMsgs[Math.min(bootMsgs.length-1,Math.floor((1-bootList.length/bootTotal)*bootMsgs.length))];
   if(bootList.length){requestAnimationFrame(boot);return;}
-  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или кнопку геймпада';
+  bootDone=true;
+  window.__xmasBooted=true;
+  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте';
   el.loader.classList.add('wait');
-  const startGame=()=>{
-    if(started)return;
-    started=true;
-    el.loader.classList.remove('wait');
-    el.loader.classList.add('hide');
-    el.topright.classList.add('hidden');
-    el.autoBadge.classList.add('show');
-    initAudio();
-    if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});
-    reqWake();startNoSleep();
-    requestAnimationFrame(loop);
-  };
-  addEventListener('pointerdown',startGame);
-  addEventListener('keydown',startGame);
-  const gpActive=gp=>{
-    if(!gp||!gp.connected)return false;
-    if(gp.buttons)for(const b of gp.buttons)if(b&&(b.pressed||b.value>0.5))return true;
-    if(gp.axes)for(const a of gp.axes)if(Math.abs(a)>0.5)return true;
-    return false;
-  };
-  const gpPoll=setInterval(()=>{
-    if(started){clearInterval(gpPoll);return;}
-    const gps=navigator.getGamepads?navigator.getGamepads():[];
-    for(const gp of gps)if(gpActive(gp)){startGame();break;}
-  },200);
+  if(pendingStart)startGame();
 }
 boot();
 </script>
