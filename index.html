@@ -53,7 +53,7 @@
 <div id="fpsHud">FPS: --</div>
 <div id="modal">
   <div class="panel">
-    <h2>Настройки · v14</h2>
+    <h2>Настройки · v15</h2>
     <div class="row"><span>Снегопад</span><div class="switch" data-k="snow"></div></div>
     <div class="row"><span>Музыка</span><div class="switch" data-k="music"></div></div>
     <div class="row"><span>Громкость</span><input type="range" min="0" max="100" value="50" data-k="vol"/><span class="val" data-for="vol">50</span></div>
@@ -65,10 +65,12 @@
     <div class="row"><span>Дальность прорисовки</span><input type="range" min="0" max="2" step="1" data-k="distIdx"/><span class="val" data-for="distIdx">Далеко</span></div>
     <div class="row"><span>Динамические света</span><input type="range" min="0" max="12" step="2" data-k="lightN"/><span class="val" data-for="lightN">12</span></div>
     <div class="row"><span>Снегопад</span><input type="range" min="0" max="2" step="1" data-k="snowIdx"/><span class="val" data-for="snowIdx">Много</span></div>
+    <div class="row"><span>Пешеходы, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="pedN"/><span class="val" data-for="pedN">100%</span></div>
+    <div class="row"><span>Плотность авто, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="carN"/><span class="val" data-for="carN">100%</span></div>
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v14</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v15</div><div class="bar"><div id="prog"></div></div></div>
 
 <script>
 (function(){
@@ -160,6 +162,8 @@ else if(CFG.resVer!==2){CFG.resIdx=clamp(CFG.resIdx+2,0,6);CFG.resVer=2;}
 if(CFG.distIdx===undefined)CFG.distIdx=0;
 if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
 if(CFG.snowIdx===undefined)CFG.snowIdx=WEAK_DEV?1:0;
+if(CFG.pedN===undefined)CFG.pedN=100;
+if(CFG.carN===undefined)CFG.carN=100;
 const RES_PCTS=[150,125,100,75,50,33,25];
 const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:6},{far:190,fog:0.024,R:2,farR:4},{far:140,fog:0.030,R:1,farR:3}];
 const SNOW_PCTS=[1200,600,300];
@@ -1540,7 +1544,8 @@ function makePed(rng,kid){
   return P;
 }
 const peds=[];
-let PED_TARGET=WEAK_DEV?60:130;
+let PED_CAP=WEAK_DEV?60:130,CAR_CAP=WEAK_DEV?12:25;
+let PED_TARGET=PED_CAP,CAR_TARGET=CAR_CAP;
 function poiPick(rng){
   const cix=Math.round(player.x/CELL),ciz=Math.round(player.z/CELL);
   const bag=[];
@@ -2090,12 +2095,11 @@ function updatePeds(dt){
       else pedPush(p,0,(dz>=0?oz:-oz),1);
     }
   }
-  while(peds.length<PED_TARGET) spawnPedGroup();
+  let _sg=0;while(peds.length<PED_TARGET&&_sg++<3)spawnPedGroup();
 }
 
 // ═══════════════════ CARS ═══════════════════
 const cars=[];
-let CAR_TARGET=WEAK_DEV?12:25;
 const CAR_WREATH=new THREE.TorusGeometry(0.26,0.08,6,12);
 function buildCarMesh(rng){
   const g=new THREE.Group();
@@ -2254,7 +2258,7 @@ function planIntersections(){
 }
 function updateCars(dt){
   planIntersections();
-  while(cars.length<CAR_TARGET){
+  let _cg=0;while(cars.length<CAR_TARGET&&_cg++<2){
     const c={g:buildCarMesh(Math.random),id:++carSeq};
     scene.add(c.g);
     respawnCar(c,false);
@@ -2543,7 +2547,7 @@ function updateAutoWalk(dt){
   const spdK=bv<1?bv*bv*(3-2*bv):1;
   autoWalk.pos+=autoWalk.dir*spd*dt*spdK*(autoWalk.slowS===undefined?(autoWalk.slow||1):autoWalk.slowS);
   if(autoWalk.dir*(autoWalk.pos-autoWalk.node)>0){
-    if(Math.random()<0.45){
+    if(Math.random()<0.09){
       const oldAlong=autoWalk.pos;
       autoWalk.line=snapS(oldAlong);
       autoWalk.pos=lcNow;
@@ -2587,18 +2591,18 @@ function updateAutoWalk(dt){
     if(autoLook.hold<=0||!inFace)autoLook.mode='fwd';
   }
   if(autoLook.mode==='fwd'&&inFace){
-    if(isPOI(cellType(ix1,iz1))&&key1!==autoLook.lastKey){autoLook.mode='poi';autoLook.hold=3.5;autoLook.tx=ix1;autoLook.tz=iz1;autoLook.lastKey=key1;}
-    else if(isPOI(cellType(ix2,iz2))&&key2!==autoLook.lastKey){autoLook.mode='poi';autoLook.hold=3.5;autoLook.tx=ix2;autoLook.tz=iz2;autoLook.lastKey=key2;}
+    if(isPOI(cellType(ix1,iz1))&&key1!==autoLook.lastKey){autoLook.mode='poi';autoLook.hold=7;autoLook.tx=ix1;autoLook.tz=iz1;autoLook.lastKey=key1;}
+    else if(isPOI(cellType(ix2,iz2))&&key2!==autoLook.lastKey){autoLook.mode='poi';autoLook.hold=7;autoLook.tx=ix2;autoLook.tz=iz2;autoLook.lastKey=key2;}
   }
   let lookYaw=ty;
   if(autoLook.mode==='poi'){
     const dx2=autoLook.tx*44-player.x,dz2=autoLook.tz*44-player.z;
     lookYaw=Math.atan2(-dx2,-dz2);
   }
-  const ny=lerpAngle(player.yaw,lookYaw,dt*1.8);
-  const ycap=dt*(bt<1?0.9:1.6);
+  const ny=lerpAngle(player.yaw,lookYaw,dt*0.9);
+  const ycap=dt*(bt<1?0.45:0.8);
   player.yaw+=clamp(ny-player.yaw,-ycap,ycap);
-  player.pitch=lerp(player.pitch,Math.sin(performance.now()*0.0004)*0.04,dt*0.5);
+  player.pitch=lerp(player.pitch,Math.sin(performance.now()*0.0002)*0.04,dt*0.25);
   player.bob+=dt*6*spdK;
 }
 function collide(px,pz,r){
@@ -2915,6 +2919,11 @@ function applySettings(){
   setLabel('resIdx',RES_PCTS[clamp(nnz(CFG.resIdx,2),0,6)]+'%');
   setLabel('distIdx',['Далеко','Средне','Близко'][clamp(nnz(CFG.distIdx,0),0,2)]);
   setLabel('snowIdx',['Много','Средне','Мало'][clamp(nnz(CFG.snowIdx,0),0,2)]);
+  PED_CAP=clamp(Math.round((WEAK_DEV?60:130)*CFG.pedN/100),0,220);
+  CAR_CAP=clamp(Math.round((WEAK_DEV?12:25)*CFG.carN/100),0,40);
+  PED_TARGET=PED_CAP;CAR_TARGET=CAR_CAP;
+  setLabel('pedN',CFG.pedN+'%');
+  setLabel('carN',CFG.carN+'%');
 }
 document.querySelectorAll('.switch').forEach(sw=>{
   const k=sw.dataset.k;
@@ -2984,7 +2993,7 @@ function loop(now){
       PED_TARGET=Math.max(20,PED_TARGET-12);CAR_TARGET=Math.max(4,CAR_TARGET-2);
       if(resScale>0.5){resScale=Math.max(0.5,resScale-0.1);applyRes();}
     }else if(fpsAvg>33&&resScale<1){resScale=Math.min(1,resScale+0.05);applyRes();}
-    else if(fpsAvg>50){PED_TARGET=Math.min(130,PED_TARGET+8);CAR_TARGET=Math.min(25,CAR_TARGET+2);}
+    else if(fpsAvg>50){PED_TARGET=Math.min(PED_CAP,PED_TARGET+8);CAR_TARGET=Math.min(CAR_CAP,CAR_TARGET+2);}
   }
 }
 
@@ -3033,7 +3042,7 @@ function boot(){
   if(bootList.length){requestAnimationFrame(boot);return;}
   bootDone=true;
   window.__xmasBooted=true;
-  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v14';
+  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v15';
   el.loader.classList.add('wait');
   if(pendingStart)startGame();
 }
