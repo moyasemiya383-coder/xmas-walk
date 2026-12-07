@@ -19,7 +19,7 @@
   #helpBubble.show{opacity:1;transform:translateY(0);}
   #modal{position:fixed;inset:0;background:rgba(5,2,10,.8);display:none;align-items:center;justify-content:center;z-index:20;backdrop-filter:blur(8px);}
   #modal.open{display:flex;}
-  .panel{background:linear-gradient(180deg,#1a1028,#0d0718);border:1px solid rgba(255,210,122,.3);border-radius:16px;padding:18px 20px;width:min(92vw,400px);color:var(--ui);box-shadow:0 20px 60px rgba(0,0,0,.6);}
+  .panel{background:linear-gradient(180deg,#1a1028,#0d0718);border:1px solid rgba(255,210,122,.3);border-radius:16px;padding:18px 20px;width:min(92vw,400px);max-height:86vh;overflow-y:auto;color:var(--ui);box-shadow:0 20px 60px rgba(0,0,0,.6);}
   .panel h2{margin:0 0 12px;font-size:18px;color:var(--ui2);}
   .row{display:flex;align-items:center;justify-content:space-between;padding:8px 0;font-size:14px;gap:10px;}
   .switch{position:relative;width:44px;height:24px;background:#2a1a3e;border-radius:12px;cursor:pointer;transition:background .2s;flex:0 0 auto;}
@@ -2490,7 +2490,6 @@ function lerpAngle(a,b,t){let d=b-a;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=T
 function setAuto(on){
   if(autoMode===on)return;
   autoMode=on;
-  el.topright.classList.toggle('hidden',on);
   el.autoBadge.classList.toggle('show',on);
   if(on){reqWake();startNoSleep();}else{relWake();stopNoSleep();}
   if(!on){
@@ -2929,7 +2928,6 @@ const startGame=()=>{
   started=true;
   el.loader.classList.remove('wait');
   el.loader.classList.add('hide');
-  el.topright.classList.add('hidden');
   el.autoBadge.classList.add('show');
   initAudio();
   if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});
