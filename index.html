@@ -76,8 +76,6 @@
       if(lm){lm.textContent='⚠ '+msg;lm.style.whiteSpace='pre-wrap';lm.style.fontSize='13px';lm.style.maxWidth='82vw';lm.style.textAlign='center';}
     }catch(e){}
   }
-  window.addEventListener('error',function(e){fail('Ошибка: '+(e&&e.message?e.message:'неизвестная'));});
-  window.addEventListener('unhandledrejection',function(e){fail('Ошибка загрузки: '+String(e&&e.reason||'неизвестная'));});
   setTimeout(function(){
     if(!window.__xmasBooted)fail('Загрузка идёт дольше обычного. Если сообщение не исчезнет — нет доступа к сети (нужен three.js с CDN) или браузер слишком стар для WebGL.');
   },90000);
