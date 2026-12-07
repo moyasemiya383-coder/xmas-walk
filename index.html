@@ -163,7 +163,10 @@ try{
   throw e;
 }
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,WEAK_DEV?1:1.3));
+let resScale=WEAK_DEV?0.8:1.0;
+const RES_MAX=WEAK_DEV?1.0:1.3;
+const applyRes=()=>renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,RES_MAX)*resScale);
+applyRes();
 renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -1218,6 +1221,7 @@ function buildFarLights(ix,iz){
   const entry=[];
   if(B.solid.length){
     const m=new THREE.Mesh(mergeGeos(B.solid),MAT_SOLID_FAR);
+    m.matrixAutoUpdate=false;m.updateMatrix();
     farGroup.add(m);entry.push(m);
   }
   if(B.pp.length){
@@ -1226,6 +1230,7 @@ function buildFarLights(ix,iz){
     g.setAttribute('pcolor',new THREE.Float32BufferAttribute(B.pc,3));
     g.setAttribute('size',new THREE.Float32BufferAttribute(B.ps,1));
     const m=new THREE.Points(g,MAT_FAR_PTS);
+    m.matrixAutoUpdate=false;m.updateMatrix();
     farGroup.add(m);entry.push(m);
   }
   if(entry.length)farLights.set(key,entry);
@@ -1274,15 +1279,17 @@ function buildChunk(ix,iz){
   else if(type==='bigpark')buildBigPark(B,ox,oz,ix,iz,rng);
   const entry={meshes:[],anchors:B.anchors,aabbs:B.aabbs,spots:B.spots};
   for(const a of B.aabbs)obstAdd(a);
-  if(B.solid.length){const g=mergeGeos(B.solid);const m=new THREE.Mesh(g,MAT_SOLID);chunkGroup.add(m);entry.meshes.push(m);}
-  if(B.emi.length){const g=mergeGeos(B.emi);const m=new THREE.Mesh(g,MAT_EMISSIVE);chunkGroup.add(m);entry.meshes.push(m);}
-  if(B.pool.length){const g=mergeGeos(B.pool);const m=new THREE.Mesh(g,MAT_POOL);chunkGroup.add(m);entry.meshes.push(m);}
+  const addStatic=(g,mat)=>{const m=new THREE.Mesh(g,mat);m.matrixAutoUpdate=false;m.updateMatrix();chunkGroup.add(m);entry.meshes.push(m);return m;};
+  if(B.solid.length)addStatic(mergeGeos(B.solid),MAT_SOLID);
+  if(B.emi.length)addStatic(mergeGeos(B.emi),MAT_EMISSIVE);
+  if(B.pool.length)addStatic(mergeGeos(B.pool),MAT_POOL);
   if(B.pp.length){
     const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(B.pp,3));
     g.setAttribute('pcolor',new THREE.Float32BufferAttribute(B.pc,3));
     g.setAttribute('size',new THREE.Float32BufferAttribute(B.ps,1));
     const m=new THREE.Points(g,MAT_GLOW_PTS);
+    m.matrixAutoUpdate=false;m.updateMatrix();
     chunkGroup.add(m);entry.meshes.push(m);
   }
   for(const m of B.meshes){chunkGroup.add(m);entry.meshes.push(m);}
@@ -1516,7 +1523,7 @@ function makePed(rng,kid){
   return P;
 }
 const peds=[];
-let PED_TARGET=130;
+let PED_TARGET=WEAK_DEV?60:130;
 function poiPick(rng){
   const cix=Math.round(player.x/CELL),ciz=Math.round(player.z/CELL);
   const bag=[];
@@ -2071,7 +2078,7 @@ function updatePeds(dt){
 
 // ═══════════════════ CARS ═══════════════════
 const cars=[];
-let CAR_TARGET=25;
+let CAR_TARGET=WEAK_DEV?12:25;
 const CAR_WREATH=new THREE.TorusGeometry(0.26,0.08,6,12);
 function buildCarMesh(rng){
   const g=new THREE.Group();
@@ -2345,7 +2352,7 @@ function updateCars(dt){
 }
 
 // ═══════════════════ SNOW / SKY / DYNAMIC LIGHTS ═══════════════════
-const SNOW_N=1200;
+const SNOW_N=WEAK_DEV?600:1200;
 const snowGeo=new THREE.BufferGeometry();
 const snowPos=new Float32Array(SNOW_N*3), snowVel=new Float32Array(SNOW_N);
 for(let i=0;i<SNOW_N;i++){
@@ -2390,8 +2397,10 @@ scene.add(skyGroup);
   skyGroup.add(new THREE.Points(g,MAT_SKY_PTS));
 }
 const dynLights=[];
-for(let i=0;i<12;i++){
-  const l=new THREE.PointLight(0xffd9a0,0,30,1.8);
+const DYN_N=WEAK_DEV?6:12;
+const DYN_DIST=WEAK_DEV?22:30;
+for(let i=0;i<DYN_N;i++){
+  const l=new THREE.PointLight(0xffd9a0,0,DYN_DIST,1.8);
   scene.add(l);
   dynLights.push(l);
 }
@@ -2873,7 +2882,10 @@ function loop(now){
   }
   if(perfTimer>4){
     perfTimer=0;
-    if(fpsAvg<27){PED_TARGET=Math.max(20,PED_TARGET-12);CAR_TARGET=Math.max(4,CAR_TARGET-2);}
+    if(fpsAvg<27){
+      PED_TARGET=Math.max(20,PED_TARGET-12);CAR_TARGET=Math.max(4,CAR_TARGET-2);
+      if(resScale>0.5){resScale=Math.max(0.5,resScale-0.1);applyRes();}
+    }else if(fpsAvg>33&&resScale<1){resScale=Math.min(1,resScale+0.05);applyRes();}
     else if(fpsAvg>50){PED_TARGET=Math.min(130,PED_TARGET+8);CAR_TARGET=Math.min(25,CAR_TARGET+2);}
   }
 }
