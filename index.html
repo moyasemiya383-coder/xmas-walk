@@ -199,7 +199,9 @@ const _m4=new THREE.Matrix4(),_q=new THREE.Quaternion(),_v3=new THREE.Vector3(),
 const YQ=new THREE.Quaternion();
 
 // Добавить трансформированную раскрашенную геометрию в список
+let lightsOnly=false; // режим генерации "только glow-точки" для дальнего слоя огней
 function push(list,geo,color,x,y,z,ry,sx,sy,sz){
+  if(lightsOnly)return;
   const g=geo.clone();
   _q.setFromAxisAngle(_v3.set(0,1,0),ry||0);
   _m4.compose(new THREE.Vector3(x,y,z),_q,_s3.set(sx===undefined?1:sx,sy===undefined?1:sy,sz===undefined?1:sz));
@@ -218,6 +220,7 @@ function push(list,geo,color,x,y,z,ry,sx,sy,sz){
 }
 // Статичное пятно света на земле (additive, видно издалека)
 function poolLight(B,x,z,r,hex){
+  if(lightsOnly)return;
   const g=CIRC.clone();
   g.rotateX(-Math.PI/2);
   const pos=g.attributes.position,n=pos.count;
@@ -235,6 +238,7 @@ function poolLight(B,x,z,r,hex){
 }
 // Плоская "накладка" (разметка, снег, отражения)
 function pushFlat(list,color,x,y,z,sx,sz,ry){
+  if(lightsOnly)return;
   const g=PLANE.clone();
   g.rotateX(-Math.PI/2);
   _q.setFromAxisAngle(_v3.set(0,1,0),ry||0);
@@ -535,6 +539,7 @@ function parkedCar(B,x,z,ry,rng){
 
 // ═══════════════════ BUILDING PARTS ═══════════════════
 function pushE(list,geo,color,x,y,z,ex,ey,ez,sx,sy,sz){
+  if(lightsOnly)return;
   const g=geo.clone();
   _q.setFromEuler(new THREE.Euler(ex||0,ey||0,ez||0));
   _m4.compose(new THREE.Vector3(x,y,z),_q,_s3.set(sx===undefined?1:sx,sy===undefined?1:sy,sz===undefined?1:sz));
@@ -716,9 +721,11 @@ function bannerMat(text,bg,fg){
   return m;
 }
 function addBanner(B,x,y,z,ry,w,h,text,bg,fg){
-  const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),bannerMat(text,bg,fg));
-  m.position.set(x,y,z); m.rotation.y=ry;
-  B.meshes.push(m);
+  if(!lightsOnly){
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),bannerMat(text,bg,fg));
+    m.position.set(x,y,z); m.rotation.y=ry;
+    B.meshes.push(m);
+  }
   pt(B,x,y+1.2,z,0xffd86a,1.8);
 }
 
@@ -1109,6 +1116,84 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
 // ═══════════════════ CHUNK SYSTEM (бесконечный город) ═══════════════════
 const chunks=new Map();
 const chunkGroup=new THREE.Group();
+// ═════════ ДАЛЬНИЙ СЛОЙ ОГНЕЙ (гирлянды и фонари до горизонта) ═════════
+// те же детерминированные генераторы, но в режиме lightsOnly: только glow-точки, без геометрии
+const FAR_R=6;
+const GLOW_VERT_FAR=`
+attribute float size; attribute vec3 pcolor;
+varying vec3 vColor; varying float vFog;
+uniform float uFogDensity; uniform float uFogK;
+void main(){
+  vColor=pcolor;
+  vec4 mv=modelViewMatrix*vec4(position,1.0);
+  float d=length(mv.xyz);
+  vFog=(1.0-exp(-pow(d*uFogDensity,2.0)))*uFogK;
+  gl_PointSize=clamp(size*(210.0/max(1.0,-mv.z)),1.6,3.5);
+  gl_Position=projectionMatrix*mv;
+}`;
+const MAT_FAR_PTS=new THREE.ShaderMaterial({
+  vertexShader:GLOW_VERT_FAR,fragmentShader:GLOW_FRAG,
+  transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+  uniforms:{
+    uFogDensity:{value:FOG_DENSITY},
+    uFogColor:{value:new THREE.Color(FOG_COLOR)},
+    uFogK:{value:0.08}, uOpacity:{value:0.9}
+  }
+});
+const farGroup=new THREE.Group();
+scene.add(farGroup);
+const farLights=new Map();
+function buildFarLights(ix,iz){
+  const key=ix+','+iz;
+  if(farLights.has(key)||chunks.has(key))return;
+  const rng=rng2(ix,iz,101);
+  const type=cellType(ix,iz);
+  const ox=ix*CELL, oz=iz*CELL;
+  const B=newB();
+  lightsOnly=true;
+  buildGroundRoads(B,ox,oz,ix,iz,rng,type);
+  if(type==='city')buildCity(B,ox,oz,rng);
+  else if(type==='res')buildRes(B,ox,oz,rng);
+  else if(type==='park')buildPark(B,ox,oz,rng);
+  else if(type==='bazaar')buildBazaar(B,ox,oz,rng);
+  else if(type==='plaza')buildPlaza(B,ox,oz,rng);
+  else if(type==='grand')buildGrand(B,ox,oz,ix,iz,rng);
+  else if(type==='bigpark')buildBigPark(B,ox,oz,ix,iz,rng);
+  lightsOnly=false;
+  if(!B.pp.length)return;
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(B.pp,3));
+  g.setAttribute('pcolor',new THREE.Float32BufferAttribute(B.pc,3));
+  g.setAttribute('size',new THREE.Float32BufferAttribute(B.ps,1));
+  const m=new THREE.Points(g,MAT_FAR_PTS);
+  farGroup.add(m);
+  farLights.set(key,m);
+}
+function dropFarLights(key){
+  const m=farLights.get(key);
+  if(!m)return;
+  farGroup.remove(m);m.geometry.dispose();farLights.delete(key);
+}
+function updateFarLights(px,pz,budget){
+  const pcx=Math.floor(px/CELL),pcz=Math.floor(pz/CELL);
+  for(const key of [...farLights.keys()]){
+    const c=key.split(',');
+    const cd=Math.max(Math.abs(+c[0]-pcx),Math.abs(+c[1]-pcz));
+    if(cd>FAR_R+1||chunks.has(key))dropFarLights(key);
+  }
+  const q=[];
+  for(let dx=-FAR_R;dx<=FAR_R;dx++)for(let dz=-FAR_R;dz<=FAR_R;dz++){
+    if(Math.max(Math.abs(dx),Math.abs(dz))<=R)continue;
+    const ix=pcx+dx,iz=pcz+dz;
+    if(!farLights.has(ix+','+iz)&&!chunks.has(ix+','+iz))q.push([ix,iz,dx*dx+dz*dz]);
+  }
+  q.sort((a,b)=>a[2]-b[2]);
+  const t0=performance.now();
+  for(let i=0;i<Math.min(budget,q.length);i++){
+    buildFarLights(q[i][0],q[i][1]);
+    if(performance.now()-t0>6)break;
+  }
+}
 scene.add(chunkGroup);
 function buildChunk(ix,iz){
   const key=ix+','+iz;
@@ -1140,6 +1225,7 @@ function buildChunk(ix,iz){
   }
   for(const m of B.meshes){chunkGroup.add(m);entry.meshes.push(m);}
   chunks.set(key,entry);
+  dropFarLights(key);
 }
 function disposeChunk(key){
   const e=chunks.get(key); if(!e)return;
@@ -2709,6 +2795,7 @@ function loop(now){
   camera.position.set(player.x,EYE+Math.sin(player.bob)*0.045,player.z);
   camera.rotation.set(player.pitch,player.yaw,0);
   updateChunks(player.x,player.z,2);
+  updateFarLights(player.x,player.z,3);
   updatePeds(dt);
   updateCars(dt);
   updateSnow(dt,now*0.001);
