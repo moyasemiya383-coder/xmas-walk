@@ -53,7 +53,7 @@
 <div id="fpsHud">FPS: --</div>
 <div id="modal">
   <div class="panel">
-    <h2>Настройки · v17</h2>
+    <h2>Настройки · v18</h2>
     <div class="row"><span>Снегопад</span><div class="switch" data-k="snow"></div></div>
     <div class="row"><span>Музыка</span><div class="switch" data-k="music"></div></div>
     <div class="row"><span>Громкость</span><input type="range" min="0" max="100" value="50" data-k="vol"/><span class="val" data-for="vol">50</span></div>
@@ -70,7 +70,7 @@
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v17</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v18</div><div class="bar"><div id="prog"></div></div></div>
 
 <script>
 (function(){
@@ -165,10 +165,10 @@ if(CFG.snowIdx===undefined)CFG.snowIdx=WEAK_DEV?1:0;
 if(CFG.pedN===undefined)CFG.pedN=100;
 if(CFG.carN===undefined)CFG.carN=100;
 const RES_PCTS=[150,125,100,75,50,33,25];
-// Огни дальше не горизонта: farR = R+1 — дальнее кольцо отсекается вместе с контурами
-const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:4},{far:190,fog:0.024,R:2,farR:3},{far:140,fog:0.030,R:1,farR:2}];
+// Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
+const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:5},{far:190,fog:0.024,R:2,farR:4},{far:140,fog:0.030,R:1,farR:3}];
 // Базовый уровень слайдеров производительности, выбранный пользователем: автооптимизация опускается ниже него и возвращается к нему
-const perfBase={pedN:nnz(CFG.pedN,100),carN:nnz(CFG.carN,100),resIdx:clamp(nnz(CFG.resIdx,2),0,6)};
+const perfBase={pedN:nnz(CFG.pedN,100),carN:nnz(CFG.carN,100),resIdx:clamp(nnz(CFG.resIdx,2),0,6),snowIdx:clamp(nnz(CFG.snowIdx,0),0,2),lightN:clamp(nnz(CFG.lightN,12),0,12)};
 const SNOW_PCTS=[1200,600,300];
 const saveCFG=()=>{try{localStorage.setItem(LS_KEY,JSON.stringify(CFG));}catch(e){}};
 
@@ -2947,7 +2947,7 @@ function applySettings(){
   setLabel('carN',CFG.carN+'%');
   // Автооптимизация двигает сами ползунки — видно, что реально работает
   const syncInput=k=>{const r=document.querySelector('input[data-k="'+k+'"]');if(r&&+r.value!==CFG[k])r.value=CFG[k];};
-  syncInput('pedN');syncInput('carN');syncInput('resIdx');
+  syncInput('pedN');syncInput('carN');syncInput('resIdx');syncInput('snowIdx');syncInput('lightN');
 }
 document.querySelectorAll('.switch').forEach(sw=>{
   const k=sw.dataset.k;
@@ -2966,7 +2966,7 @@ document.querySelectorAll('input[type=range]').forEach(r=>{
   if(val)val.textContent=CFG[k];
   r.addEventListener('input',()=>{
     CFG[k]=+r.value;
-    if(k==='pedN'||k==='carN'||k==='resIdx')perfBase[k]=CFG[k];
+    if(k==='pedN'||k==='carN'||k==='resIdx'||k==='snowIdx'||k==='lightN')perfBase[k]=CFG[k];
     if(val)val.textContent=r.value;
     saveCFG();applySettings();
   });
@@ -3023,13 +3023,18 @@ function loop(now){
     perfTimer=0;
     if(fpsAvg<27){
       // Автооптимизация двигает те же ползунки, что в меню: видно и можно поправить вручную
+      // Порядок: пешеходы → авто → снег → дин.света → разрешение (резкость вблизи держится дольше)
       if(CFG.pedN>0)CFG.pedN=Math.max(0,CFG.pedN-10);
       else if(CFG.carN>0)CFG.carN=Math.max(0,CFG.carN-10);
+      else if(CFG.snow&&CFG.snowIdx<2)CFG.snowIdx=CFG.snowIdx+1;
+      else if(CFG.lightN>0)CFG.lightN=Math.max(0,CFG.lightN-2);
       else if(CFG.resIdx<6)CFG.resIdx=CFG.resIdx+1;
       applySettings();
     }else if(fpsAvg>50){
       // Возврат к базовому уровню, выбранному пользователем
       if(CFG.resIdx>perfBase.resIdx)CFG.resIdx=CFG.resIdx-1;
+      else if(CFG.lightN<perfBase.lightN)CFG.lightN=Math.min(perfBase.lightN,CFG.lightN+2);
+      else if(CFG.snow&&CFG.snowIdx>perfBase.snowIdx)CFG.snowIdx=CFG.snowIdx-1;
       else if(CFG.carN<perfBase.carN)CFG.carN=Math.min(perfBase.carN,CFG.carN+10);
       else if(CFG.pedN<perfBase.pedN)CFG.pedN=Math.min(perfBase.pedN,CFG.pedN+10);
       applySettings();
@@ -3082,7 +3087,7 @@ function boot(){
   if(bootList.length){requestAnimationFrame(boot);return;}
   bootDone=true;
   window.__xmasBooted=true;
-  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v17';
+  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v18';
   el.loader.classList.add('wait');
   if(pendingStart)startGame();
 }
