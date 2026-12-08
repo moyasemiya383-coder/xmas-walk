@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v34';
+const GAME_VERSION='v35';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -277,6 +277,25 @@ function push(list,geo,color,x,y,z,ry,sx,sy,sz){
   if(farMode&&Math.max(sx===undefined?1:sx,sy===undefined?1:sy,sz===undefined?1:sz)<2.2)return;
   const g=geo.clone();
   _q.setFromAxisAngle(_v3.set(0,1,0),ry||0);
+  _m4.compose(new THREE.Vector3(x,y,z),_q,_s3.set(sx===undefined?1:sx,sy===undefined?1:sy,sz===undefined?1:sz));
+  g.applyMatrix4(_m4);
+  const col=new THREE.Color(color);
+  const n=g.attributes.normal, arr=new Float32Array(n.count*3);
+  for(let i=0;i<n.count;i++){
+    const nx=n.getX(i),ny=n.getY(i),nz=n.getZ(i);
+    let f=1.02;
+    if(ny>0.5)f=1.16; else if(ny<-0.5)f=0.92;
+    else if(Math.abs(nx)>Math.abs(nz))f=0.9; else f=1.05;
+    arr[i*3]=col.r*f; arr[i*3+1]=col.g*f; arr[i*3+2]=col.b*f;
+  }
+  g.setAttribute('color',new THREE.BufferAttribute(arr,3));
+  list.push(g);
+}
+// То же, но с полным Эйлером (rx,ry,rz) — для машин и пешеходов (динамика, без far-отсечения).
+// Позволяет запекать статичные части car/ped в 1-2 меша вместо ~30 — минус сотни draw calls.
+function pushRT(list,geo,color,x,y,z,rx,ry,rz,sx,sy,sz){
+  const g=geo.clone();
+  _q.setFromEuler(new THREE.Euler(rx||0,ry||0,rz||0,'XYZ'));
   _m4.compose(new THREE.Vector3(x,y,z),_q,_s3.set(sx===undefined?1:sx,sy===undefined?1:sy,sz===undefined?1:sz));
   g.applyMatrix4(_m4);
   const col=new THREE.Color(color);
@@ -1601,113 +1620,121 @@ function makePed(rng,kid){
   const cloth=pick(CLOTH,rng), cloth2=pick(CLOTH,rng);
   const kind=Math.floor(rng()*13);
   let bareLegs=false, bareArms=false, dressColor=null, gc6=cloth2;
+  // v35: статичные части запекаются в 1-2 меша (solid/emissive), анимируемые (ноги/руки/юбка/шарф/
+  // хвост/косичка/конус/нимб) остаются отдельными Mesh — было ~13 draw calls на пешехода, стало ~6
+  const solid=[],emi=[];
   const add=(geo,material,x,y,z)=>{const m=new THREE.Mesh(geo,material);m.position.set(x,y,z);g.add(m);return m;};
+  const S=(geo,c,x,y,z,sx,sy,sz,rx)=>pushRT(solid,geo,c,x,y,z,rx||0,0,0,sx,sy,sz);
+  const E=(geo,c,x,y,z,sx,sy,sz,rx)=>pushRT(emi,geo,c,x,y,z,rx||0,0,0,sx,sy,sz);
   // ноги
   const legMat=pmat(cloth2);
   P.legL=add(PED_GEO.leg,legMat,0.11,0.9,0);
   P.legR=add(PED_GEO.leg,legMat,-0.11,0.9,0);
-  P.pelvis=add(PED_GEO.pelvis,legMat,0,0.88,0);
+  // таз статичен (цвет назначается ниже, после выбора lm) — запекается в solid
   // корпус по типу наряда
   if(kind===0){ // пальто
-    add(PED_GEO.torso,pmat(cloth),0,1.1,0);
-    add(PED_GEO.coat,pmat(cloth),0,0.7,0);
+    S(PED_GEO.torso,cloth,0,1.1,0);
+    S(PED_GEO.coat,cloth,0,0.7,0);
   } else if(kind===1){ // платье (иногда короткое и с открытыми плечами)
     dressColor=pick([0xc43a5a,0xd46a9a,0x8a3ac4,0x2e6ac4,0xc43a3a,0x2e7a4a],rng);
     const short=rng()<0.5;
     bareLegs=short; bareArms=rng()<0.6;
-    add(PED_GEO.torso,pmat(dressColor),0,1.12,0);
+    S(PED_GEO.torso,dressColor,0,1.12,0);
     P.skirt=add(short?PED_GEO.skirtShort:PED_GEO.skirt,pmat(dressColor),0,1.03,0);
   } else if(kind===2){ // Санта
-    add(PED_GEO.torso,pmat(0xc43030),0,1.1,0);
-    add(PED_GEO.coat,pmat(0xc43030),0,0.7,0);
-    add(PED_GEO.beard,emat(0xf0f0f0),0,1.45,0.1);
-    P.hat=add(PED_GEO.hatSanta,pmat(0xc43030),0,1.68,0);
-    add(PED_GEO.hatBrim,emat(0xf0f0f0),0,1.6,0);
+    S(PED_GEO.torso,0xc43030,0,1.1,0);
+    S(PED_GEO.coat,0xc43030,0,0.7,0);
+    E(PED_GEO.beard,0xf0f0f0,0,1.45,0.1);
+    S(PED_GEO.hatSanta,0xc43030,0,1.68,0);
+    E(PED_GEO.hatBrim,0xf0f0f0,0,1.6,0);
   } else if(kind===3){ // Снегурочка
     dressColor=0x5a8ad4; bareArms=rng()<0.5;
-    add(PED_GEO.torso,pmat(0x5a8ad4),0,1.12,0);
+    S(PED_GEO.torso,0x5a8ad4,0,1.12,0);
     P.skirt=add(PED_GEO.skirt,pmat(0x5a8ad4),0,1.03,0);
-    add(PED_GEO.crown,emat(0xffd86a),0,1.68,0);
-    P.braid=add(PED_GEO.braid,pmat(0xe8e4d8),0,1.5,-0.16);
+    E(PED_GEO.crown,0xffd86a,0,1.68,0);
+    S(PED_GEO.braid,0xe8e4d8,0,1.5,-0.16);
   } else if(kind===4){ // эльф
-    add(PED_GEO.torso,pmat(0x2e7a4a),0,1.1,0);
-    add(PED_GEO.coat,pmat(0x2e7a4a),0,0.7,0);
-    P.hat=add(PED_GEO.hatElf,pmat(0x2e7a4a),0,1.66,0);
-    add(PED_GEO.hatBrim,pmat(0xd4c04a),0,1.58,0);
+    S(PED_GEO.torso,0x2e7a4a,0,1.1,0);
+    S(PED_GEO.coat,0x2e7a4a,0,0.7,0);
+    S(PED_GEO.hatElf,0x2e7a4a,0,1.66,0);
+    S(PED_GEO.hatBrim,0xd4c04a,0,1.58,0);
   } else if(kind===5){ // костюм ёлки
     P.cone=add(PED_GEO.coneBody,pmat(0x1e6a34),0,1.15,0);
-    P.star=add(PED_GEO.star,emat(0xffd86a),0,1.75,0);
+    E(PED_GEO.star,0xffd86a,0,1.75,0);
     bareLegs=true;
   } else if(kind===6){ // костюм подарка
     gc6=pick([0xc43a3a,0x2e6ac4,0x2e7a4a],rng);
-    add(PED_GEO.giftBody,pmat(gc6),0,1.05,0);
-    add(new THREE.BoxGeometry(0.6,0.1,0.5),emat(0xffe9b0),0,1.05,0);
-    add(new THREE.BoxGeometry(0.1,0.75,0.5),emat(0xffe9b0),0,1.05,0);
+    S(PED_GEO.giftBody,gc6,0,1.05,0);
+    E(new THREE.BoxGeometry(0.6,0.1,0.5),0xffe9b0,0,1.05,0);
+    E(new THREE.BoxGeometry(0.1,0.75,0.5),0xffe9b0,0,1.05,0);
     bareLegs=true;
   } else if(kind===7){ // олень
-    add(PED_GEO.torso,pmat(0x7a5230),0,1.1,0);
-    add(PED_GEO.coat,pmat(0x7a5230),0,0.7,0);
-    P.al1=add(PED_GEO.antler,pmat(0x4a3020),0.12,1.62,0);
-    P.al2=add(PED_GEO.antler,pmat(0x4a3020),-0.12,1.62,0);
-    add(PED_GEO.scarf,pmat(0xc43a3a),0,1.36,0);
+    S(PED_GEO.torso,0x7a5230,0,1.1,0);
+    S(PED_GEO.coat,0x7a5230,0,0.7,0);
+    S(PED_GEO.antler,0x4a3020,0.12,1.62,0);
+    S(PED_GEO.antler,0x4a3020,-0.12,1.62,0);
+    S(PED_GEO.scarf,0xc43a3a,0,1.36,0);
   } else if(kind===8){ // ангел
     dressColor=0xf0f0f8; bareArms=true;
-    add(PED_GEO.torso,pmat(0xf0f0f8),0,1.12,0);
+    S(PED_GEO.torso,0xf0f0f8,0,1.12,0);
     P.skirt=add(PED_GEO.skirt,pmat(0xf0f0f8),0,1.03,0);
     P.halo=add(PED_GEO.halo,emat(0xffe9b0),0,1.72,0);
     P.halo.rotation.x=Math.PI/2;
   } else if(kind===10){ // Дед Мороз (синяя шуба)
-    add(PED_GEO.torso,pmat(0x3a5ac4),0,1.1,0);
-    add(PED_GEO.coat,pmat(0x3a5ac4),0,0.7,0);
-    add(PED_GEO.beard,emat(0xf0f0f0),0,1.45,0.1);
-    add(PED_GEO.hatSanta,pmat(0x3a5ac4),0,1.68,0);
-    add(PED_GEO.hatBrim,emat(0xf0f0f0),0,1.6,0);
+    S(PED_GEO.torso,0x3a5ac4,0,1.1,0);
+    S(PED_GEO.coat,0x3a5ac4,0,0.7,0);
+    E(PED_GEO.beard,0xf0f0f0,0,1.45,0.1);
+    S(PED_GEO.hatSanta,0x3a5ac4,0,1.68,0);
+    E(PED_GEO.hatBrim,0xf0f0f0,0,1.6,0);
   } else if(kind===11){ // костюм снеговика
-    add(PED_GEO.torso,pmat(0xf0f4fa),0,1.1,0);
-    add(PED_GEO.coat,pmat(0xf0f4fa),0,0.7,0);
-    add(new THREE.BoxGeometry(0.07,0.07,0.03),pmat(0x22242e),0,0.9,0.17);
-    add(new THREE.BoxGeometry(0.07,0.07,0.03),pmat(0x22242e),0,0.74,0.17);
-    const nose=new THREE.Mesh(PED_GEO.hatSanta,pmat(0xd4691e));nose.scale.set(0.5,0.6,0.5);nose.rotation.x=Math.PI/2;nose.position.set(0,1.5,0.12);g.add(nose);
-    const bucket=new THREE.Mesh(PED_GEO.hatBrim,pmat(0x2a2a34));bucket.scale.set(1.15,1.5,1.15);bucket.position.set(0,1.67,0);g.add(bucket);
+    S(PED_GEO.torso,0xf0f4fa,0,1.1,0);
+    S(PED_GEO.coat,0xf0f4fa,0,0.7,0);
+    S(new THREE.BoxGeometry(0.07,0.07,0.03),0x22242e,0,0.9,0.17);
+    S(new THREE.BoxGeometry(0.07,0.07,0.03),0x22242e,0,0.74,0.17);
+    S(PED_GEO.hatSanta,0xd4691e,0,1.5,0.12,0.5,0.6,0.5,Math.PI/2);
+    S(PED_GEO.hatBrim,0x2a2a34,0,1.67,0,1.15,1.5,1.15);
   } else if(kind===12){ // пряничный человечек
-    add(PED_GEO.torso,pmat(0x8a5a2e),0,1.1,0);
-    add(PED_GEO.coat,pmat(0x8a5a2e),0,0.7,0);
-    add(new THREE.BoxGeometry(0.07,0.07,0.03),emat(0xfff2cc),0,0.9,0.17);
-    add(new THREE.BoxGeometry(0.07,0.07,0.03),emat(0xfff2cc),0,0.74,0.17);
-    add(PED_GEO.scarf,pmat(0xf0f0f8),0,1.36,0);
+    S(PED_GEO.torso,0x8a5a2e,0,1.1,0);
+    S(PED_GEO.coat,0x8a5a2e,0,0.7,0);
+    E(new THREE.BoxGeometry(0.07,0.07,0.03),0xfff2cc,0,0.9,0.17);
+    E(new THREE.BoxGeometry(0.07,0.07,0.03),0xfff2cc,0,0.74,0.17);
+    S(PED_GEO.scarf,0xf0f0f8,0,1.36,0);
   } else { // свитер и джинсы
-    add(PED_GEO.torso,pmat(cloth),0,1.1,0);
-    add(PED_GEO.coat,pmat(cloth2),0,0.74,0);
-    if(rng()<0.5) add(PED_GEO.scarf,pmat(pick(CLOTH,rng)),0,1.36,0);
+    S(PED_GEO.torso,cloth,0,1.1,0);
+    S(PED_GEO.coat,cloth2,0,0.74,0);
+    if(rng()<0.5) S(PED_GEO.scarf,pick(CLOTH,rng),0,1.36,0);
   }
   const bm={0:cloth,1:dressColor,2:0xc43030,3:0x5a8ad4,4:0x2e7a4a,5:0x1e6a34,6:gc6,7:0x7a5230,8:dressColor,9:cloth2,10:0x3a5ac4,11:0xf0f4fa,12:0x8a5a2e};
   const lm=pmat(bm[kind]||cloth2);
-  P.legL.material=lm;P.legR.material=lm;if(P.pelvis)P.pelvis.material=lm;
+  P.legL.material=lm;P.legR.material=lm;
+  pushRT(solid,PED_GEO.pelvis,bm[kind]||cloth2,0,0.88,0,0,0,0);
   // руки
   const armMat=pmat(bareArms&&dressColor?dressColor:(kind===1&&bareArms?skin:cloth));
   P.armL=add(PED_GEO.arm,armMat,0.26,1.34,0);
   P.armR=add(PED_GEO.arm,armMat,-0.26,1.34,0);
   if(bareArms&&dressColor){P.armL.material=pmat(skin);P.armR.material=pmat(skin);}
   // голова и причёска
-  add(PED_GEO.head,pmat(skin),0,1.52,0);
+  S(PED_GEO.head,skin,0,1.52,0);
   const hc=pick(HAIR,rng);
   const hairKind=Math.floor(rng()*4);
-  if(hairKind===0) add(PED_GEO.hairCap,pmat(hc),0,1.56,0);
-  else if(hairKind===1){add(PED_GEO.hairBob,pmat(hc),0,1.52,-0.02);}
-  else if(hairKind===2){add(PED_GEO.hairCap,pmat(hc),0,1.56,0);P.pony=add(PED_GEO.pony,pmat(hc),0,1.55,-0.14);}
-  else {add(PED_GEO.hairCap,pmat(hc),0,1.56,0);P.braidH=add(PED_GEO.braid,pmat(hc),0,1.5,-0.16);}
+  if(hairKind===0) S(PED_GEO.hairCap,hc,0,1.56,0);
+  else if(hairKind===1){S(PED_GEO.hairBob,hc,0,1.52,-0.02);}
+  else if(hairKind===2){S(PED_GEO.hairCap,hc,0,1.56,0);P.pony=add(PED_GEO.pony,pmat(hc),0,1.55,-0.14);}
+  else {S(PED_GEO.hairCap,hc,0,1.56,0);P.braidH=add(PED_GEO.braid,pmat(hc),0,1.5,-0.16);}
   // головной убор
   if(kind!==2&&kind!==3&&kind!==4&&kind!==10&&kind!==11&&rng()<0.55){
     const hk=Math.floor(rng()*3);
-    if(hk===0){add(PED_GEO.hatSanta,pmat(pick([0xc43030,0x2e7a4a,0x8a3ac4],rng)),0,1.7,0);add(PED_GEO.hatBrim,emat(0xf0f0f0),0,1.62,0);}
-    else if(hk===1) add(PED_GEO.hatBeanie,pmat(pick([0xc43a3a,0x2e6ac4,0x2e7a4a,0xd4c04a],rng)),0,1.6,0);
-    else add(PED_GEO.hatBrim,pmat(pick(CLOTH,rng)),0,1.64,0);
+    if(hk===0){S(PED_GEO.hatSanta,pick([0xc43030,0x2e7a4a,0x8a3ac4],rng),0,1.7,0);E(PED_GEO.hatBrim,0xf0f0f0,0,1.62,0);}
+    else if(hk===1) S(PED_GEO.hatBeanie,pick([0xc43a3a,0x2e6ac4,0x2e7a4a,0xd4c04a],rng),0,1.6,0);
+    else S(PED_GEO.hatBrim,pick(CLOTH,rng),0,1.64,0);
   }
-  // шарф
+  // шарф (анимируемый вариант — отдельный меш)
   if(kind!==7&&kind!==12&&rng()<0.45){
     P.scarfM=add(PED_GEO.scarf,pmat(pick([0xc43a3a,0x2e6ac4,0xd4c04a,0x2e7a4a],rng)),0,1.38,0);
     P.scarfM.rotation.x=Math.PI/2;
   }
+  if(solid.length)g.add(new THREE.Mesh(mergeGeos(solid),MAT_SOLID));
+  if(emi.length)g.add(new THREE.Mesh(mergeGeos(emi),MAT_EMISSIVE));
   const s=kid?rand2(rng,0.55,0.68):rand2(rng,0.92,1.08);
   g.scale.setScalar(s);
   return P;
@@ -2298,51 +2325,57 @@ const CAR_WREATH=new THREE.TorusGeometry(0.26,0.08,6,12);
 function buildCarMesh(rng){
   const g=new THREE.Group();
   const col=pick(CAR_COLORS,rng);
-  const m=(geo,mat2,x,y,z,rz)=>{const ms=new THREE.Mesh(geo,mat2);ms.position.set(x,y,z);if(rz)ms.rotation.z=rz;g.add(ms);return ms;};
-  m(BOX,pmat(col),0,0.75,0).scale.set(2.0,0.7,4.2);
-  m(BOX,pmat(col),0,1.35,-0.3).scale.set(1.7,0.6,2.2);
-  m(BOX,pmat(col),0,1.08,1.35).scale.set(1.8,0.1,1.3);
-  m(BOX,pmat(SNOW_TOP),0,1.16,1.35).scale.set(1.7,0.05,1.2);
-  m(BOX,pmat(SNOW_TOP),0,1.68,-0.3).scale.set(1.6,0.06,2.1);
+  // v35: все статичные части запекаются в 2 меша (solid+emissive) вместо ~30 отдельных Mesh —
+  // было до 30 draw calls на машину, стало 3 (solid, emissive, свечение фар)
+  const solid=[],emi=[];
+  const S=(geo,c,x,y,z,sx,sy,sz,rx,rz)=>pushRT(solid,geo,c,x,y,z,rx||0,0,rz||0,sx,sy,sz);
+  const E=(geo,c,x,y,z,sx,sy,sz)=>pushRT(emi,geo,c,x,y,z,0,0,0,sx,sy,sz);
+  S(BOX,col,0,0.75,0,2.0,0.7,4.2);
+  S(BOX,col,0,1.35,-0.3,1.7,0.6,2.2);
+  S(BOX,col,0,1.08,1.35,1.8,0.1,1.3);
+  S(BOX,SNOW_TOP,0,1.16,1.35,1.7,0.05,1.2);
+  S(BOX,SNOW_TOP,0,1.68,-0.3,1.6,0.06,2.1);
   for(const wz of[-1.4,1.4])for(const wx of[-0.85,0.85]){
-    m(CYL6,pmat(0x1a1a20),wx,0.35,wz,Math.PI/2).scale.set(0.35,0.24,0.35);
-    m(CYL6,pmat(0x9aa2b0),wx,0.35,wz,Math.PI/2).scale.set(0.15,0.26,0.15);
+    S(CYL6,0x1a1a20,wx,0.35,wz,0.35,0.24,0.35,undefined,Math.PI/2);
+    S(CYL6,0x9aa2b0,wx,0.35,wz,0.15,0.26,0.15,undefined,Math.PI/2);
   }
-  m(BOX,pmat(0x2a2a34),0,0.42,2.14).scale.set(2.05,0.2,0.22);
-  m(BOX,pmat(0x2a2a34),0,0.42,-2.14).scale.set(2.05,0.2,0.22);
-  m(BOX,pmat(0x2a2a34),0,0.72,2.13).scale.set(0.9,0.16,0.05);
-  const wsh=m(BOX,pmat(0x18222e),0,1.42,0.78);wsh.rotation.x=-0.5;wsh.scale.set(1.5,0.55,0.04);
-  const rsh=m(BOX,pmat(0x18222e),0,1.42,-1.42);rsh.rotation.x=0.5;rsh.scale.set(1.5,0.5,0.04);
-  m(BOX,pmat(0x18222e),0.86,1.4,-0.3).scale.set(0.03,0.34,1.6);
-  m(BOX,pmat(0x18222e),-0.86,1.4,-0.3).scale.set(0.03,0.34,1.6);
-  m(BOX,pmat(0x2a2a34),1.005,0.78,0.6).scale.set(0.02,0.55,0.04);
-  m(BOX,pmat(0x2a2a34),-1.005,0.78,0.6).scale.set(0.02,0.55,0.04);
-  m(BOX,pmat(0xd0d4dc),1.01,0.98,0.3).scale.set(0.04,0.05,0.2);
-  m(BOX,pmat(0xd0d4dc),-1.01,0.98,0.3).scale.set(0.04,0.05,0.2);
-  m(BOX,emat(0xfff2cc),-0.6,0.75,2.12).scale.set(0.3,0.2,0.06);
-  m(BOX,emat(0xfff2cc),0.6,0.75,2.12).scale.set(0.3,0.2,0.06);
-  m(BOX,emat(0xff3a3a),-0.6,0.75,-2.12).scale.set(0.3,0.16,0.06);
-  m(BOX,emat(0xff3a3a),0.6,0.75,-2.12).scale.set(0.3,0.16,0.06);
+  S(BOX,0x2a2a34,0,0.42,2.14,2.05,0.2,0.22);
+  S(BOX,0x2a2a34,0,0.42,-2.14,2.05,0.2,0.22);
+  S(BOX,0x2a2a34,0,0.72,2.13,0.9,0.16,0.05);
+  S(BOX,0x18222e,0,1.42,0.78,1.5,0.55,0.04,-0.5);
+  S(BOX,0x18222e,0,1.42,-1.42,1.5,0.5,0.04,0.5);
+  S(BOX,0x18222e,0.86,1.4,-0.3,0.03,0.34,1.6);
+  S(BOX,0x18222e,-0.86,1.4,-0.3,0.03,0.34,1.6);
+  S(BOX,0x2a2a34,1.005,0.78,0.6,0.02,0.55,0.04);
+  S(BOX,0x2a2a34,-1.005,0.78,0.6,0.02,0.55,0.04);
+  S(BOX,0xd0d4dc,1.01,0.98,0.3,0.04,0.05,0.2);
+  S(BOX,0xd0d4dc,-1.01,0.98,0.3,0.04,0.05,0.2);
+  E(BOX,0xfff2cc,-0.6,0.75,2.12,0.3,0.2,0.06);
+  E(BOX,0xfff2cc,0.6,0.75,2.12,0.3,0.2,0.06);
+  E(BOX,0xff3a3a,-0.6,0.75,-2.12,0.3,0.16,0.06);
+  E(BOX,0xff3a3a,0.6,0.75,-2.12,0.3,0.16,0.06);
   const decor=rng();
   if(decor<0.85){
-    m(CAR_WREATH,pmat(0x1e6a34),0,0.78,2.16);
-    m(BOX,emat(0xff3a3a),0,1.04,2.16).scale.set(0.16,0.12,0.08);
+    S(CAR_WREATH,0x1e6a34,0,0.78,2.16,1,1,1);
+    E(BOX,0xff3a3a,0,1.04,2.16,0.16,0.12,0.08);
   }
-  m(BOX,emat(0xffd27a),0.99,1.02,0.4).scale.set(0.04,0.07,3.2);
-  m(BOX,emat(0xffd27a),-0.99,1.02,0.4).scale.set(0.04,0.07,3.2);
-  m(BOX,pmat(0x3a3a44),0,1.72,0.2).scale.set(1.5,0.05,0.1);
-  m(BOX,pmat(0x3a3a44),0,1.72,-0.8).scale.set(1.5,0.05,0.1);
+  E(BOX,0xffd27a,0.99,1.02,0.4,0.04,0.07,3.2);
+  E(BOX,0xffd27a,-0.99,1.02,0.4,0.04,0.07,3.2);
+  S(BOX,0x3a3a44,0,1.72,0.2,1.5,0.05,0.1);
+  S(BOX,0x3a3a44,0,1.72,-0.8,1.5,0.05,0.1);
   if(decor>0.35){
     const gc=pick([0xc43a3a,0x2e7a4a,0x2e6ac4],rng);
-    m(BOX,pmat(gc),0.25,1.92,-0.3).scale.set(0.42,0.34,0.42);
-    m(BOX,emat(0xffe9b0),0.25,1.92,-0.3).scale.set(0.46,0.08,0.1);
+    S(BOX,gc,0.25,1.92,-0.3,0.42,0.34,0.42);
+    E(BOX,0xffe9b0,0.25,1.92,-0.3,0.46,0.08,0.1);
     if(decor>0.7){
-      m(BOX,pmat(0xd4c04a),-0.3,1.89,-0.35).scale.set(0.34,0.28,0.34);
-      m(BOX,emat(0xffe9b0),-0.3,1.89,-0.35).scale.set(0.38,0.07,0.09);
+      S(BOX,0xd4c04a,-0.3,1.89,-0.35,0.34,0.28,0.34);
+      E(BOX,0xffe9b0,-0.3,1.89,-0.35,0.38,0.07,0.09);
     }
   }
-  m(BOX,pmat(0x3a3a44),0.92,1.42,0.85).scale.set(0.14,0.1,0.06);
-  m(BOX,pmat(0x3a3a44),-0.92,1.42,0.85).scale.set(0.14,0.1,0.06);
+  S(BOX,0x3a3a44,0.92,1.42,0.85,0.14,0.1,0.06);
+  S(BOX,0x3a3a44,-0.92,1.42,0.85,0.14,0.1,0.06);
+  if(solid.length)g.add(new THREE.Mesh(mergeGeos(solid),MAT_SOLID));
+  if(emi.length)g.add(new THREE.Mesh(mergeGeos(emi),MAT_EMISSIVE));
   const hg=new THREE.BufferGeometry();
   hg.setAttribute('position',new THREE.Float32BufferAttribute([-0.6,0.8,2.3, 0.6,0.8,2.3],3));
   hg.setAttribute('pcolor',new THREE.Float32BufferAttribute([1,0.95,0.8, 1,0.95,0.8],6));
