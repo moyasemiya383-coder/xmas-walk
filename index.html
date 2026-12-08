@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v43';
+const GAME_VERSION='v44';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -185,7 +185,12 @@ const RES_PCTS=[25,33,50,75,100]; // по возрастанию: вправо =
 // апскейл его не меняет. Драйвер может дополнительно зажать размер своим ALIASED_POINT_SIZE_RANGE.
 function glowKVal(){return clamp(nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100)/12.5,1,8);}
 var GLOW_K_MATS=[]; // глоу-материалы регистрируются здесь при создании; обновляются из applyRes
-function updateGlowK(){if(!GLOW_K_MATS)return;const k=glowKVal();for(const m of GLOW_K_MATS)m.uniforms.uGlowK.value=k;}
+// v44: энергокомпенсация. Свет точки аддитивен: суммарный свет пропорционален площади (k^2).
+// В v43 размер вырос x4, а яркость осталась — каждый bulb стал излучать в 16 раз больше света
+// и заливал дворы/скверы (снеговики и постаменты «растворялись», оставались тёмные силуэты).
+// Теперь alpha *= min(1, 8/k^2): при k=8 суммарный свет лишь x2 от одобренной v42,
+// пятно при этом остаётся крупным и мягким.
+function updateGlowK(){if(!GLOW_K_MATS)return;const k=glowKVal();const f=Math.min(1,8/(k*k));for(const m of GLOW_K_MATS){m.uniforms.uGlowK.value=k;m.uniforms.uGlowFade.value=f;}}
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
 // ВАЖНО: индекс = позиция ползунка, 0=Близко … 2=Далеко (легенда ['Близко','Средне','Далеко'])
 const DIST_PRESETS=[{far:140,fog:0.030,R:1,farR:3},{far:190,fog:0.024,R:2,farR:4},{far:260,fog:0.020,R:3,farR:5}];
@@ -245,12 +250,12 @@ void main(){
 }`;
 const GLOW_FRAG=`
 varying vec3 vColor; varying float vFog;
-uniform vec3 uFogColor; uniform float uOpacity;
+uniform vec3 uFogColor; uniform float uOpacity; uniform float uGlowFade;
 void main(){
   vec2 p=gl_PointCoord-0.5; float d=length(p)*2.0;
   float a=clamp(1.0-d,0.0,1.0); a*=a;
   vec3 col=mix(vColor,uFogColor,vFog);
-  gl_FragColor=vec4(col,a*uOpacity*(1.0-vFog*0.8));
+  gl_FragColor=vec4(col,a*uOpacity*(1.0-vFog*0.8)*uGlowFade);
 }`;
 function makeGlowMat(fogK,opacity){
   return new THREE.ShaderMaterial({
@@ -259,7 +264,7 @@ function makeGlowMat(fogK,opacity){
     uniforms:{
       uFogDensity:{value:FOG_DENSITY},
       uFogColor:{value:new THREE.Color(FOG_COLOR)},
-      uFogK:{value:fogK}, uOpacity:{value:opacity}, uGlowK:{value:glowKVal()}
+      uFogK:{value:fogK}, uOpacity:{value:opacity}, uGlowK:{value:glowKVal()}, uGlowFade:{value:1.0}
     }
   });
 }
@@ -1049,16 +1054,20 @@ function buildRes(B,ox,oz,rng){
     push(B.solid,CONE4R,SNOW_TOP,ox+sx,h+1.45,oz+sz,0,w*0.6,0.8,d*0.6);
     push(B.solid,BOX,0x8a7a6a,ox+sx+w*0.25,h+1.6,oz+sz-d*0.2,0,0.6,1.2,0.6);
     // окна и дверь; v41: окна на ВСЕХ 4 сторонах — раньше были только на фасаде (+z),
-    // с боков и сзади дом выглядел «без окон»
+    // с боков и сзади дом выглядел «без окон».
+    // v44: фасадные окна — на основном rng (2 вызова/этаж, как до v41 — поток НЕ сдвинут,
+    // расстановка дворовых елок/снеговиков/лавочек вернулась к прежней); 6 новых окон
+    // (зад+бока) — на отдельном position-seeded rng, основной поток не трогают
+    const wr=mulberry32(hash2i(Math.round(ox+sx),Math.round(oz+sz),4242));
     const wy=fl===2?[1.9,5.0]:[1.9];
     for(const yy of wy){
       for(const o of[-w*0.28,w*0.28]){
         push(B.emi,BOX,rng()<0.7?WARM:0x151b28,ox+sx+o,yy,oz+sz+d/2+0.04,0,0.9,1.1,0.06);
-        push(B.emi,BOX,rng()<0.7?WARM:0x151b28,ox+sx+o,yy,oz+sz-d/2-0.04,0,0.9,1.1,0.06);
+        push(B.emi,BOX,wr()<0.7?WARM:0x151b28,ox+sx+o,yy,oz+sz-d/2-0.04,0,0.9,1.1,0.06);
       }
       for(const o of[-d*0.28,d*0.28]){
-        push(B.emi,BOX,rng()<0.7?WARM:0x151b28,ox+sx+w/2+0.04,yy,oz+sz+o,0,0.06,1.1,0.9);
-        push(B.emi,BOX,rng()<0.7?WARM:0x151b28,ox+sx-w/2-0.04,yy,oz+sz+o,0,0.06,1.1,0.9);
+        push(B.emi,BOX,wr()<0.7?WARM:0x151b28,ox+sx+w/2+0.04,yy,oz+sz+o,0,0.06,1.1,0.9);
+        push(B.emi,BOX,wr()<0.7?WARM:0x151b28,ox+sx-w/2-0.04,yy,oz+sz+o,0,0.06,1.1,0.9);
       }
     }
     push(B.solid,BOX,0x4a3222,ox+sx,1.1,oz+sz-d/2-0.04,0,0.9,2.2,0.08);
@@ -1393,12 +1402,12 @@ void main(){
 }`;
 const GLOW_FRAG_FAR=`
 varying vec3 vColor; varying float vFog; varying float vFade;
-uniform vec3 uFogColor; uniform float uOpacity;
+uniform vec3 uFogColor; uniform float uOpacity; uniform float uGlowFade;
 void main(){
   vec2 p=gl_PointCoord-0.5; float d=length(p)*2.0;
   float a=clamp(1.0-d,0.0,1.0); a*=a;
   vec3 col=mix(vColor,uFogColor,vFog);
-  gl_FragColor=vec4(col,a*uOpacity*(1.0-vFog*0.8)*vFade);
+  gl_FragColor=vec4(col,a*uOpacity*(1.0-vFog*0.8)*vFade*uGlowFade);
 }`;
 const MAT_FAR_PTS=new THREE.ShaderMaterial({
   vertexShader:GLOW_VERT_FAR,fragmentShader:GLOW_FRAG_FAR,
@@ -1406,7 +1415,7 @@ const MAT_FAR_PTS=new THREE.ShaderMaterial({
   uniforms:{
     uFogDensity:{value:FOG_DENSITY},
     uFogColor:{value:new THREE.Color(FOG_COLOR)},
-    uFogK:{value:0.08}, uOpacity:{value:0.9}, uGlowK:{value:glowKVal()},
+    uFogK:{value:0.08}, uOpacity:{value:0.9}, uGlowK:{value:glowKVal()}, uGlowFade:{value:1.0},
     uFar:{value:(DIST_PRESETS[clamp(nnz(CFG.distIdx,0),0,2)]||DIST_PRESETS[0]).far-24}
   }
 });
