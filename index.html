@@ -53,7 +53,7 @@
 <div id="fpsHud">FPS: --</div>
 <div id="modal">
   <div class="panel">
-    <h2>Настройки · v20</h2>
+    <h2>Настройки · v21</h2>
     <div class="row"><span>Снегопад</span><div class="switch" data-k="snow"></div></div>
     <div class="row"><span>Музыка</span><div class="switch" data-k="music"></div></div>
     <div class="row"><span>Громкость</span><input type="range" min="0" max="100" value="50" data-k="vol"/><span class="val" data-for="vol">50</span></div>
@@ -67,10 +67,11 @@
     <div class="row"><span>Снегопад</span><input type="range" min="0" max="2" step="1" data-k="snowIdx"/><span class="val" data-for="snowIdx">Много</span></div>
     <div class="row"><span>Пешеходы, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="pedN"/><span class="val" data-for="pedN">100%</span></div>
     <div class="row"><span>Плотность авто, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="carN"/><span class="val" data-for="carN">100%</span></div>
+    <div class="row"><span>Дальняя геометрия</span><div class="switch" data-k="farGeo"></div></div>
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v20</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v21</div><div class="bar"><div id="prog"></div></div></div>
 
 <script>
 (function(){
@@ -154,12 +155,13 @@ function mergeGeos(geos){
 
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
-const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7};
+const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
 if(CFG.resIdx===undefined)CFG.resIdx=WEAK_DEV?4:2;
 else if(CFG.resVer!==2){CFG.resIdx=clamp(CFG.resIdx+2,0,6);CFG.resVer=2;}
 if(CFG.distIdx===undefined)CFG.distIdx=0;
+if(CFG.farGeo===undefined)CFG.farGeo=true;
 if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
 if(CFG.snowIdx===undefined)CFG.snowIdx=WEAK_DEV?1:0;
 if(CFG.pedN===undefined)CFG.pedN=100;
@@ -1237,7 +1239,8 @@ function buildFarLights(ix,iz){
   else if(type==='bigpark')buildBigPark(B,ox,oz,ix,iz,rng);
   farMode=0;farB=null;
   const entry=[];
-  if(B.solid.length){
+  // Дальняя геометрия отключена — рисуем только glow-точки огней (она всё равно растворена в тумане)
+  if(CFG.farGeo&&B.solid.length){
     const m=new THREE.Mesh(mergeGeos(B.solid),MAT_SOLID_FAR);
     m.matrixAutoUpdate=false;m.updateMatrix();
     farGroup.add(m);entry.push(m);
@@ -1251,7 +1254,8 @@ function buildFarLights(ix,iz){
     m.matrixAutoUpdate=false;m.updateMatrix();
     farGroup.add(m);entry.push(m);
   }
-  if(entry.length)farLights.set(key,entry);
+  // записываем чанк даже пустым — иначе он будет перестраиваться каждый кадр
+  farLights.set(key,entry);
 }
 function dropFarLights(key){
   const e=farLights.get(key);
@@ -2887,30 +2891,33 @@ function openModal(){
   if(f.length){const cur=f.indexOf(document.activeElement);f[cur>=0?cur:0].focus();}
 }
 function modalKey(e){
+  const nk=normKey(e); // нормализация: e.code → e.key → keyCode (пульты ТВ-боксов)
   const f=panelFocusables();
   if(!f.length)return;
   const i=f.indexOf(document.activeElement);
-  if(e.code==='ArrowDown'||e.code==='ArrowUp'){
+  if(nk==='ArrowDown'||nk==='ArrowUp'){
     e.preventDefault();e.stopPropagation();
-    const step=e.code==='ArrowDown'?1:-1;
+    const step=nk==='ArrowDown'?1:-1;
     let n=i<0?(step>0?0:f.length-1):i;
     for(let k=0;k<f.length;k++){
       n=(n+step+f.length)%f.length;
       if(f[n].offsetParent!==null)break;
     }
     f[n].focus();
-  }else if(e.code==='ArrowLeft'||e.code==='ArrowRight'){
+  }else if(nk==='ArrowLeft'||nk==='ArrowRight'){
     const t=document.activeElement;
     if(t&&t.type==='range'){
       e.preventDefault();e.stopPropagation();
-      t.value=+t.value+(e.code==='ArrowRight'?1:-1);
+      // шаг ползунка (у пешеходов/авто шаг 10, у светов 2) с учётом min/max
+      if(nk==='ArrowRight'){if(t.stepUp)t.stepUp();else t.value=Math.min(+t.max,+t.value+(+t.step||1));}
+      else{if(t.stepDown)t.stepDown();else t.value=Math.max(+t.min,+t.value-(+t.step||1));}
       t.dispatchEvent(new Event('input'));
     }
-  }else if(e.code==='Enter'||e.code==='Space'){
+  }else if(nk==='Enter'||nk==='Space'){
     e.preventDefault();e.stopPropagation();
     const t=document.activeElement;
     if(t&&(t.classList.contains('switch')||t.classList.contains('close')))t.click();
-  }else if(e.code==='Escape'||e.code==='Backspace'||e.code==='GoBack'){
+  }else if(nk==='Escape'||nk==='Backspace'||nk==='GoBack'){
     e.preventDefault();e.stopPropagation();
     el.modal.classList.remove('open');
   }
@@ -2942,6 +2949,7 @@ function modalGamepad(){
   }
   gpNavAct=!!act;
 }
+let lastFarGeo=CFG.farGeo;
 function applySettings(){
   snowOn=CFG.snow;
   if(masterGain)masterGain.gain.value=CFG.music?CFG.vol/100*0.5:0;
@@ -2954,6 +2962,11 @@ function applySettings(){
   scene.fog.density=dp.fog;
   const shm=MAT_SOLID_FAR.userData&&MAT_SOLID_FAR.userData.shader;
   if(shm){shm.uniforms.uOuter.value=dp.far-24;}
+  // Переключение дальней геометрии — перестраиваем дальнее кольцо (постепенно, по бюджету кадра)
+  if(CFG.farGeo!==lastFarGeo){
+    lastFarGeo=CFG.farGeo;
+    for(const key of [...farLights.keys()])dropFarLights(key);
+  }
   const sn=snowOn?(SNOW_PCTS[clamp(nnz(CFG.snowIdx,0),0,2)]??1200):0;
   snowGeo.setDrawRange(0,sn);
   const setLabel=(k,txt)=>{const v=document.querySelector('.val[data-for="'+k+'"]');if(v)v.textContent=txt;};
@@ -2965,7 +2978,6 @@ function applySettings(){
   PED_TARGET=PED_CAP;CAR_TARGET=CAR_CAP;
   setLabel('pedN',CFG.pedN+'%');
   setLabel('carN',CFG.carN+'%');
-  // Автооптимизация двигает сами ползунки — видно, что реально работает
   const syncInput=k=>{const r=document.querySelector('input[data-k="'+k+'"]');if(r&&+r.value!==CFG[k])r.value=CFG[k];};
   syncInput('pedN');syncInput('carN');syncInput('resIdx');syncInput('snowIdx');syncInput('lightN');
 }
@@ -3087,7 +3099,7 @@ function boot(){
   if(bootList.length){requestAnimationFrame(boot);return;}
   bootDone=true;
   window.__xmasBooted=true;
-  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v20';
+  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v21';
   el.loader.classList.add('wait');
   if(pendingStart)startGame();
 }
