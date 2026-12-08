@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v45';
+const GAME_VERSION='v46';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -190,7 +190,8 @@ var GLOW_K_MATS=[]; // глоу-материалы регистрируются 
 // и заливал дворы/скверы (снеговики и постаменты «растворялись», оставались тёмные силуэты).
 // Теперь alpha *= min(1, 8/k^2): при k=8 суммарный свет лишь x2 от одобренной v42,
 // пятно при этом остаётся крупным и мягким.
-function updateGlowK(){if(!GLOW_K_MATS)return;const k=glowKVal();const f=Math.min(1,8/(k*k));for(const m of GLOW_K_MATS){m.uniforms.uGlowK.value=k;m.uniforms.uGlowFade.value=f;}}
+// v46: энергия глоу 8 -> 12 (v44 приглушал сильнее нужного: alpha +50%, но всё ещё ниже уровня засвета v43 ~16)
+function updateGlowK(){if(!GLOW_K_MATS)return;const k=glowKVal();const f=Math.min(1,12/(k*k));for(const m of GLOW_K_MATS){m.uniforms.uGlowK.value=k;m.uniforms.uGlowFade.value=f;}}
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
 // ВАЖНО: индекс = позиция ползунка, 0=Близко … 2=Далеко (легенда ['Близко','Средне','Далеко'])
 const DIST_PRESETS=[{far:140,fog:0.030,R:1,farR:3},{far:190,fog:0.024,R:2,farR:4},{far:260,fog:0.020,R:3,farR:5}];
