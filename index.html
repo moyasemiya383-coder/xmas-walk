@@ -54,7 +54,7 @@
 <div id="fpsHud">FPS: --</div>
 <div id="modal">
   <div class="panel">
-    <h2 id="setVerH2">Настройки · v25</h2>
+    <h2 id="setVerH2">Настройки · v26</h2>
     <div class="row"><span>Снегопад</span><div class="switch" data-k="snow"></div></div>
     <div class="row"><span>Музыка</span><div class="switch" data-k="music"></div></div>
     <div class="row"><span>Громкость</span><input type="range" min="0" max="100" value="50" data-k="vol"/><span class="val" data-for="vol">50</span></div>
@@ -62,7 +62,7 @@
     <div class="row"><span>Скорость</span><input type="range" min="2" max="14" step="0.5" value="7" data-k="moveSpeed"/><span class="val" data-for="moveSpeed">7</span></div>
     <div class="row"><span>Показывать FPS</span><div class="switch" data-k="fps"></div></div>
     <h2 style="margin-top:14px;font-size:14px;">Производительность</h2>
-    <div class="row"><span>Разрешение буфера</span><input type="range" min="0" max="6" step="1" data-k="resIdx"/><span class="val" data-for="resIdx">100%</span></div>
+    <div class="row"><span>Разрешение буфера</span><input type="range" min="0" max="4" step="1" data-k="resIdx"/><span class="val" data-for="resIdx">100%</span></div>
     <div class="row"><span>Дальность прорисовки</span><input type="range" min="0" max="2" step="1" data-k="distIdx"/><span class="val" data-for="distIdx">Далеко</span></div>
     <div class="row"><span>Динамические света</span><input type="range" min="0" max="12" step="2" data-k="lightN"/><span class="val" data-for="lightN">12</span></div>
     <div class="row"><span>Пешеходы, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="pedN"/><span class="val" data-for="pedN">100%</span></div>
@@ -73,7 +73,7 @@
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v25</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v26</div><div class="bar"><div id="prog"></div></div></div>
 <div id="focusCatch" tabindex="0"></div>
 
 <script>
@@ -159,12 +159,12 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v25';
+const GAME_VERSION='v26';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
-if(CFG.resIdx===undefined)CFG.resIdx=WEAK_DEV?4:2;
-else if(CFG.resVer!==2){CFG.resIdx=clamp(CFG.resIdx+2,0,6);CFG.resVer=2;}
+if(CFG.resIdx===undefined)CFG.resIdx=WEAK_DEV?2:0;
+else if(CFG.resVer!==3){CFG.resIdx=clamp(CFG.resIdx-2,0,4);CFG.resVer=3;}
 if(CFG.distIdx===undefined)CFG.distIdx=0;
 if(CFG.farGeo===undefined)CFG.farGeo=true;
 if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
@@ -173,7 +173,7 @@ if(CFG.aiIdx===undefined)CFG.aiIdx=1;
 if(CFG.carAiIdx===undefined)CFG.carAiIdx=1;
 if(CFG.pedN===undefined)CFG.pedN=100;
 if(CFG.carN===undefined)CFG.carN=100;
-const RES_PCTS=[150,125,100,75,50,33,25];
+const RES_PCTS=[100,75,50,33,25]; // убраны варианты >100% — они не дают пользы
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
 const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:5},{far:190,fog:0.024,R:2,farR:4},{far:140,fog:0.030,R:1,farR:3}];
 // Снегопад всегда на максимум (настройки снега убраны)
@@ -189,7 +189,9 @@ try{
   showFatal('WebGL недоступен на этом устройстве: '+e.message);
   throw e;
 }
-const applyRes=()=>renderer.setPixelRatio((window.devicePixelRatio||1)*(RES_PCTS[clamp(nnz(CFG.resIdx,2),0,6)]??100)/100);
+// ВАЖНО: setPixelRatio сам по себе буфер не меняет — обязателен setSize следом,
+// иначе ползунок разрешения не действует до случайного resize окна
+const applyRes=()=>{renderer.setPixelRatio((window.devicePixelRatio||1)*(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)]??100)/100);renderer.setSize(innerWidth,innerHeight);};
 applyRes();
 renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -633,12 +635,15 @@ const SHOP_LIT=[0xffe2ae,0xffd894,0xfff0c8,0xcfe2ff,0xffe9c0];
 // Корпус дома = ОДИН бокс с текстурой (было: стена + до ~120 боксов окон = ~2900 вершин;
 // стало: 24 вершины + emissive-карта для засветки). Здания одного варианта сливаются в 1 меш на чанк.
 const FACADE_TILE_W=8.4, FACADE_TILE_H=6.0;
+// 16 вариантов: 0–7 — окна на всех этажах; 8–15 — первый этаж ГЛУХОЙ (там витрины магазинов),
+// чтобы окна не торчали за стеклом витрин. Здания с витринами берут варианты 8–15.
 const FACADE_VARIANTS=(()=>{
   const litCols=WINDOW_LIT;
   const out=[];
-  for(let v=0;v<8;v++){
-    const rng=mulberry32(7717+v*131);
+  for(let v=0;v<16;v++){
+    const rng=mulberry32(7717+(v%8)*131);
     const wall=pick(WALL_COLORS,rng);
+    const groundWall=v>=8; // первый этаж без окон (витрины)
     const cv=document.createElement('canvas');cv.width=256;cv.height=192;
     const cx2=cv.getContext('2d');
     const le=document.createElement('canvas');le.width=256;le.height=192;
@@ -651,6 +656,7 @@ const FACADE_VARIANTS=(()=>{
     ex2.fillStyle='#000';ex2.fillRect(0,0,256,192);
     for(let r=0;r<2;r++)for(let c=0;c<4;c++){
       const x0=c*64,y0=r*96;
+      if(groundWall&&r===1)continue; // нижний ряд — чистая стена под витрины
       const lit=rng()<0.74;
       cx2.fillStyle='#2a2420';cx2.fillRect(x0+8,y0+29,48,39);                    // рама
       cx2.fillStyle=lit?'#4a3a22':'#151b28';cx2.fillRect(x0+11,y0+32,42,33);     // стекло
@@ -687,7 +693,7 @@ function pushFacade(B,v,cx,cy,cz,w,h,d){
 // Один многоэтажный дом с витринами, окнами и гирляндами
 function building(B,cx,cz,w,d,fl,rng,shops){
   const col=pick(WALL_COLORS,rng), FH=3.0, H=fl*FH;
-  const fv=Math.floor(rng()*FACADE_VARIANTS.length);
+  const fv=(shops?8:0)+Math.floor(rng()*8); // с витринами — глухой первый этаж (варианты 8–15)
   if(farMode)push(B.solid,BOX,col,cx,H/2,cz,0,w,H,d); // дальний слой — простой крашеный бокс, как раньше
   else pushFacade(B,fv,cx,H/2,cz,w,H,d);              // ближний слой — один текстурированный бокс
   push(B.solid,BOX,col,cx,H+0.18,cz,0,w+0.5,0.5,d+0.5);
@@ -733,8 +739,8 @@ function building(B,cx,cz,w,d,fl,rng,shops){
         else push(B.emi,BOX,0xfff8e6,px+0.03,1.5,pz+rand(-0.8,0.8),0,0.02,2.6,0.22);
         // навес
         const ac=pick(AWNING,rng);
-        if(ax==='z') pushE(B.solid,BOX,ac,px,3.15,pz+Math.sign(off)*0.55,off>0?0.35:-0.35,0,0,2.6,0.1,1.2);
-        else pushE(B.solid,BOX,ac,px+Math.sign(off)*0.55,3.15,pz,0,0,off>0?-0.35:0.35,1.2,0.1,2.6);
+        if(ax==='z') pushE(B.solid,BOX,ac,px,2.92,pz+Math.sign(off)*0.55,off>0?0.35:-0.35,0,0,2.6,0.1,1.2);
+        else pushE(B.solid,BOX,ac,px+Math.sign(off)*0.55,2.92,pz,0,0,off>0?-0.35:0.35,1.2,0.1,2.6);
         // вывеска
         const sc=pick([0xff6a5a,0x5ad0ff,0xffd25a,0x7aff9a,0xff8ae0],rng);
         if(ax==='z') push(B.emi,BOX,sc,px,3.75,pz+Math.sign(off)*0.05,0,2.3,0.55,0.1);
@@ -3007,8 +3013,8 @@ function showHelp(ms){
 }
 el.btnHelp.addEventListener('click',()=>showHelp(3000));
 el.btnSettings.addEventListener('click',()=>openModal());
-el.closeModal.addEventListener('click',()=>el.modal.classList.remove('open'));
-el.modal.addEventListener('click',e=>{if(e.target===el.modal)el.modal.classList.remove('open');});
+el.closeModal.addEventListener('click',()=>{el.modal.classList.remove('open');refocusGame();});
+el.modal.addEventListener('click',e=>{if(e.target===el.modal){el.modal.classList.remove('open');refocusGame();}});
 document.querySelectorAll('.panel .switch,.panel input[type=range],.panel .close').forEach(n=>n.setAttribute('tabindex','0'));
 function panelFocusables(){return [...el.modal.querySelectorAll('.switch,input[type=range],.close')];}
 function openModal(){
@@ -3070,7 +3076,7 @@ function modalGamepad(){
     }
   }else gpNavDir='';
   if(act&&!gpNavAct){
-    if(act==='close')el.modal.classList.remove('open');
+    if(act==='close'){el.modal.classList.remove('open');refocusGame();}
     else{const t=document.activeElement;if(t&&(t.classList.contains('switch')||t.classList.contains('close')))t.click();}
   }
   gpNavAct=!!act;
@@ -3096,7 +3102,7 @@ function applySettings(){
   }
   snowGeo.setDrawRange(0,snowOn?SNOW_MAX:0);
   const setLabel=(k,txt)=>{const v=document.querySelector('.val[data-for="'+k+'"]');if(v)v.textContent=txt;};
-  setLabel('resIdx',RES_PCTS[clamp(nnz(CFG.resIdx,2),0,6)]+'%');
+  setLabel('resIdx',RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)]+'%');
   setLabel('distIdx',['Далеко','Средне','Близко'][clamp(nnz(CFG.distIdx,0),0,2)]);
   setLabel('aiIdx',['Полный','Эконом','Минимум'][clamp(nnz(CFG.aiIdx,1),0,2)]);
   setLabel('carAiIdx',['Полный','Эконом','Минимум'][clamp(nnz(CFG.carAiIdx,1),0,2)]);
@@ -3151,11 +3157,14 @@ function loop(now){
     if(autoMode)setAuto(false);
   }
   if(!autoMode&&now-lastActivity>CFG.idle*1000)setAuto(true);
+  // ФОКУС — КРИТИЧНО ДЛЯ ПУЛЬТА: держим фокус на ловушке в КАЖДОМ кадре (и в авто, и в ручном режиме),
+  // иначе ТВ-браузер без сфокусированного элемента вообще не рассылает клавиши (раньше был deadlock:
+  // refocus был только в keydown/ручной ветке — а keydown без фокуса не приходит)
+  if(!el.modal.classList.contains('open'))refocusGame();
   if(autoMode){updateAutoWalk(dt);reqWake();startNoSleep();}
   else{
     // Пульт/клавиатура: стрелки влево/вправо поворачивают камеру (+ импульс на одно нажатие)
     if(!el.modal.classList.contains('open')){
-      refocusGame(); // держим фокус на ловушке — иначе ТВ-браузер может глотать стрелки
       const tp=now<turnPulseUntil?turnPulse:0;
       if(down('ArrowLeft')||tp>0)player.yaw+=dt*2.0;
       if(down('ArrowRight')||tp<0)player.yaw-=dt*2.0;
@@ -3198,6 +3207,7 @@ const startGame=()=>{
   initAudio();
   if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});
   reqWake();startNoSleep();
+  refocusGame(); // сразу забираем фокус в ловушку — без него ТВ-браузер глотает пульт
   requestAnimationFrame(loop);
 };
 addEventListener('pointerdown',startGame);
