@@ -16,7 +16,9 @@
   #topright{position:fixed;top:14px;right:14px;display:flex;gap:10px;z-index:11;transition:opacity .3s;}
   #helpBubble{position:fixed;top:74px;right:14px;background:rgba(10,6,18,.92);border:1px solid rgba(255,210,122,.35);color:var(--ui);padding:10px 14px;border-radius:12px;max-width:320px;font-size:13px;line-height:1.4;opacity:0;transform:translateY(-6px);transition:opacity .3s,transform .3s;pointer-events:none;z-index:12;}
   #helpBubble.show{opacity:1;transform:translateY(0);}
-  #focusCatch{position:fixed;top:0;left:0;width:2px;height:2px;opacity:0;pointer-events:none;outline:none;border:0;padding:0;margin:0;background:transparent;caret-color:transparent;color:transparent;font-size:1px;}
+  #focusCatch{position:fixed;top:0;left:0;width:2px;height:2px;opacity:0;pointer-events:none;outline:none;border:0;padding:0;margin:0;background:transparent;caret-color:transparent;color:transparent;font-size:1px;-webkit-appearance:none;appearance:none;}
+  #keyToast{position:fixed;top:16%;left:50%;transform:translateX(-50%);z-index:40;background:rgba(20,16,28,.92);color:#ffd27a;border:1px solid rgba(255,210,122,.5);border-radius:10px;padding:10px 16px;font:600 15px/1.3 system-ui,sans-serif;opacity:0;transition:opacity .25s;pointer-events:none;max-width:86vw;text-align:center;}
+  #keyToast.show{opacity:1;}
   #modal{position:fixed;inset:0;background:rgba(5,2,10,.8);display:none;align-items:center;justify-content:center;z-index:20;backdrop-filter:blur(8px);touch-action:auto;}
   #modal.open{display:flex;}
   .panel{background:linear-gradient(180deg,#1a1028,#0d0718);border:1px solid rgba(255,210,122,.3);border-radius:16px;padding:18px 20px;width:min(92vw,400px);max-height:86vh;overflow-y:auto;touch-action:pan-y;color:var(--ui);box-shadow:0 20px 60px rgba(0,0,0,.6);}
@@ -74,7 +76,8 @@
   </div>
 </div>
 <div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v27</div><div class="bar"><div id="prog"></div></div></div>
-<input id="focusCatch" type="text" readonly inputmode="none" autocomplete="off" aria-hidden="true" tabindex="0">
+<input id="focusCatch" type="range" min="0" max="0" step="1" aria-hidden="true" tabindex="0">
+<div id="keyToast"></div>
 
 <script>
 (function(){
@@ -159,7 +162,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v31';
+const GAME_VERSION='v32';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -183,7 +186,8 @@ if(CFG.pedN===undefined)CFG.pedN=100;
 if(CFG.carN===undefined)CFG.carN=100;
 const RES_PCTS=[25,33,50,75,100]; // по возрастанию: вправо = выше разрешение
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
-const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:5},{far:190,fog:0.024,R:2,farR:4},{far:140,fog:0.030,R:1,farR:3}];
+// ВАЖНО: индекс = позиция ползунка, 0=Близко … 2=Далеко (легенда ['Близко','Средне','Далеко'])
+const DIST_PRESETS=[{far:140,fog:0.030,R:1,farR:3},{far:190,fog:0.024,R:2,farR:4},{far:260,fog:0.020,R:3,farR:5}];
 // Снегопад всегда на максимум (настройки снега убраны)
 const SNOW_MAX=1200;
 const saveCFG=()=>{try{localStorage.setItem(LS_KEY,JSON.stringify(CFG));}catch(e){}};
@@ -2944,20 +2948,21 @@ addEventListener('keydown',e=>{
   initAudio();
   // Пульт: любая кнопка прерывает авто-прогулку
   try{if(started&&autoMode&&!modalOpen)setAuto(false);}catch(err){}
-  // Диагностика: подтверждение приёма кнопок пульта в ручном режиме (или коды нераспознанной)
+  // Громкая диагностика: тост с принятым кодом — видно на любом устройстве, помогает удалённо локализовать пульт
   try{
-    if(started&&!modalOpen&&nk!=='Escape'&&nk!=='Backspace'&&nk!=='Enter'&&nk!=='Space'&&performance.now()-diagTimer>3000){
+    if(started&&!modalOpen&&performance.now()-diagTimer>900){
       diagTimer=performance.now();
-      if(helpHTMLSaved===null)helpHTMLSaved=el.helpBubble.innerHTML;
-      const glyph={ArrowUp:'↑ — идти',ArrowDown:'↓ — назад',ArrowLeft:'← — поворот',ArrowRight:'→ — поворот',KeyW:'W',KeyA:'A',KeyS:'S',KeyD:'D'}[nk];
-      el.helpBubble.textContent=glyph
-        ?'Пульт: '+glyph+' · принято'
-        :'Пульт: кнопка не назначена (code='+(e.code||'-')+', key='+(e.key||'-')+', keyCode='+(kc||0)+')';
-      showHelp(2200);
-      setTimeout(()=>{el.helpBubble.innerHTML=helpHTMLSaved;},2300);
+      const glyph={ArrowUp:'↑ идти',ArrowDown:'↓ назад',ArrowLeft:'← поворот',ArrowRight:'→ поворот'}[nk];
+      keyToast((glyph?('Пульт: '+glyph):'Кнопка: '+nk)+' · code='+(e.code||'-')+' key='+(e.key||'-')+' kc='+(kc||0));
     }
   }catch(err){}
 },true);
+let toastTimer=null;
+function keyToast(txt){
+  const t=document.getElementById('keyToast');if(!t)return;
+  t.textContent=txt;t.classList.add('show');
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),1600);
+}
 addEventListener('keyup',e=>{keys[normKey(e)]=false;const kc=e.keyCode||e.which;if(kc)rawKeys[kc]=false;},true);
 addEventListener('blur',()=>{for(const k in keys)keys[k]=false;for(const k in rawKeys)rawKeys[k]=false;});
 function keyVector(){
@@ -3016,6 +3021,19 @@ function gamepadVector(){
   }
   return [clamp(x,-1,1),clamp(z,-1,1),lx,lz];
 }
+// D-pad пульта, видимого системой как gamepad (кнопки 12–15) + OK (кнопка 0):
+// в настройках этот канал уже работает (modalGamepad) — даём тот же канал и в игре
+function gamepadDpad(){
+  const gps=navigator.getGamepads?navigator.getGamepads():[];
+  for(const gp of gps){
+    if(!gp||!gp.connected||!gp.buttons)continue;
+    const b=i=>gp.buttons[i]&&(gp.buttons[i].pressed||gp.buttons[i].value>0.5);
+    const d=(b(12)?1:0)|(b(13)?2:0)|(b(14)?4:0)|(b(15)?8:0);
+    if(d||b(0))return {d:d,ok:!!b(0)};
+  }
+  return null;
+}
+let gpD=0,gpDT=0,gpOKprev=false;
 
 // ═══════════════════ MUSIC (генеративная рождественская) ═══════════════════
 let AC=null,masterGain=null,noiseBuf=null,step=0,nextT=0;
@@ -3239,6 +3257,23 @@ function loop(now){
   const [kx,kz]=keyVector();
   const [gx,gz,glx,glz]=gamepadVector();
   if(el.modal.classList.contains('open')){modalGamepad();}
+  else{
+    // D-pad пульта-«геймпада»: ходьба/повороты с авто-повтором при удержании
+    const gd=gamepadDpad();
+    if(gd){
+      activity();
+      if(autoMode)setAuto(false);
+      if(gd.d!==gpD||now-gpDT>330){
+        gpDT=now;gpD=gd.d;
+        if(gd.d&1){walkPulse=1;walkPulseUntil=now+450;}
+        if(gd.d&2){walkPulse=-1;walkPulseUntil=now+450;}
+        if(gd.d&4){turnPulse=1;turnPulseUntil=now+260;}
+        if(gd.d&8){turnPulse=-1;turnPulseUntil=now+260;}
+      }
+    }else gpD=0;
+    if(gd&&gd.ok&&!gpOKprev)activity();
+    gpOKprev=!!(gd&&gd.ok);
+  }
   const wp=now<walkPulseUntil?walkPulse:0; // импульс шага с пульта: одно нажатие = один шаг
   const mvx=clamp(kx+joyVec[0]+gx,-1,1),mvz=clamp(kz+joyVec[1]+gz+wp,-1,1);
   const moving=Math.hypot(mvx,mvz)>0.25;
