@@ -53,7 +53,7 @@
 <div id="fpsHud">FPS: --</div>
 <div id="modal">
   <div class="panel">
-    <h2>Настройки · v18</h2>
+    <h2>Настройки · v19</h2>
     <div class="row"><span>Снегопад</span><div class="switch" data-k="snow"></div></div>
     <div class="row"><span>Музыка</span><div class="switch" data-k="music"></div></div>
     <div class="row"><span>Громкость</span><input type="range" min="0" max="100" value="50" data-k="vol"/><span class="val" data-for="vol">50</span></div>
@@ -70,7 +70,7 @@
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v18</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v19</div><div class="bar"><div id="prog"></div></div></div>
 
 <script>
 (function(){
@@ -167,8 +167,6 @@ if(CFG.carN===undefined)CFG.carN=100;
 const RES_PCTS=[150,125,100,75,50,33,25];
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
 const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:5},{far:190,fog:0.024,R:2,farR:4},{far:140,fog:0.030,R:1,farR:3}];
-// Базовый уровень слайдеров производительности, выбранный пользователем: автооптимизация опускается ниже него и возвращается к нему
-const perfBase={pedN:nnz(CFG.pedN,100),carN:nnz(CFG.carN,100),resIdx:clamp(nnz(CFG.resIdx,2),0,6),snowIdx:clamp(nnz(CFG.snowIdx,0),0,2),lightN:clamp(nnz(CFG.lightN,12),0,12)};
 const SNOW_PCTS=[1200,600,300];
 const saveCFG=()=>{try{localStorage.setItem(LS_KEY,JSON.stringify(CFG));}catch(e){}};
 
@@ -2694,7 +2692,7 @@ const KEYCODE_MAP={38:'ArrowUp',40:'ArrowDown',37:'ArrowLeft',39:'ArrowRight',87
 function normKey(e){
   if(e.code&&e.code!=='Unidentified')return e.code;
   const k=e.key;
-  if(k){
+  if(k&&k!=='Unidentified'&&k!=='undefined'){
     if(k==='Up')return 'ArrowUp';if(k==='Down')return 'ArrowDown';if(k==='Left')return 'ArrowLeft';if(k==='Right')return 'ArrowRight';
     if(k===' ')return 'Space';if(k==='Esc')return 'Escape';
     if(k.length===1){const u=k.toUpperCase();if(u>='A'&&u<='Z')return 'Key'+u;}
@@ -2703,24 +2701,49 @@ function normKey(e){
   return KEYCODE_MAP[e.keyCode||e.which]||('Key'+(e.keyCode||0));
 }
 const isMoveKey=nk=>nk==='ArrowUp'||nk==='ArrowDown'||nk==='ArrowLeft'||nk==='ArrowRight'||nk==='KeyW'||nk==='KeyA'||nk==='KeyS'||nk==='KeyD'||nk==='Enter'||nk==='Space';
+const KEY_TO_KC={ArrowUp:38,ArrowDown:40,ArrowLeft:37,ArrowRight:39,KeyW:87,KeyS:83,KeyA:65,KeyD:68};
+const rawKeys={}; // резервный канал: состояние клавиш по keyCode — для пультов, где e.code/e.key не доходят
+let walkPulse=0,walkPulseUntil=0,turnPulse=0,turnPulseUntil=0,diagTimer=0,helpHTMLSaved=null;
+const down=n=>!!(keys[n]||rawKeys[KEY_TO_KC[n]]);
 addEventListener('keydown',e=>{
   const nk=normKey(e);
+  const kc=e.keyCode||e.which;
+  if(kc)rawKeys[kc]=true;
   const modalOpen=el.modal.classList.contains('open');
   if(!modalOpen&&(nk==='ArrowUp'||nk==='ArrowDown'||nk==='ArrowLeft'||nk==='ArrowRight'||nk==='Space'))e.preventDefault();
-  if(!modalOpen)keys[nk]=true;
+  if(!modalOpen){
+    keys[nk]=true;
+    // Пульт: одно нажатие = один шаг/поворот, даже если keyup приходит мгновенно
+    if(!e.repeat){
+      if(nk==='ArrowUp'){walkPulse=1;walkPulseUntil=performance.now()+450;}
+      else if(nk==='ArrowDown'){walkPulse=-1;walkPulseUntil=performance.now()+450;}
+      else if(nk==='ArrowLeft'){turnPulse=1;turnPulseUntil=performance.now()+220;}
+      else if(nk==='ArrowRight'){turnPulse=-1;turnPulseUntil=performance.now()+220;}
+    }
+  }
   activity();
   initAudio();
-  // Пульт: любая кнопка движения/ОК прерывает авто-прогулку
-  try{if(started&&autoMode&&!modalOpen&&isMoveKey(nk))setAuto(false);}catch(err){}
+  // Пульт: любая кнопка прерывает авто-прогулку
+  try{if(started&&autoMode&&!modalOpen)setAuto(false);}catch(err){}
+  // Диагностика: нераспознанная кнопка пульта — показываем её коды
+  try{
+    if(started&&!modalOpen&&!isMoveKey(nk)&&nk!=='Escape'&&nk!=='Backspace'&&performance.now()-diagTimer>4000){
+      diagTimer=performance.now();
+      if(helpHTMLSaved===null)helpHTMLSaved=el.helpBubble.innerHTML;
+      el.helpBubble.textContent='Пульт: кнопка не назначена (code='+(e.code||'-')+', key='+(e.key||'-')+', keyCode='+(kc||0)+')';
+      showHelp(3500);
+      setTimeout(()=>{el.helpBubble.innerHTML=helpHTMLSaved;},3600);
+    }
+  }catch(err){}
 });
-addEventListener('keyup',e=>{keys[normKey(e)]=false;});
-addEventListener('blur',()=>{for(const k in keys)keys[k]=false;});
+addEventListener('keyup',e=>{keys[normKey(e)]=false;const kc=e.keyCode||e.which;if(kc)rawKeys[kc]=false;});
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false;for(const k in rawKeys)rawKeys[k]=false;});
 function keyVector(){
   let x=0,z=0;
-  if(keys.KeyW||keys.ArrowUp)z+=1;
-  if(keys.KeyS||keys.ArrowDown)z-=1;
-  if(keys.KeyA)x-=1;
-  if(keys.KeyD)x+=1;
+  if(down('KeyW')||down('ArrowUp'))z+=1;
+  if(down('KeyS')||down('ArrowDown'))z-=1;
+  if(down('KeyA'))x-=1;
+  if(down('KeyD'))x+=1;
   return [x,z];
 }
 let joyId=null,joyBase=null,joyVec=[0,0],lookId=null,lookLast=null;
@@ -2966,7 +2989,6 @@ document.querySelectorAll('input[type=range]').forEach(r=>{
   if(val)val.textContent=CFG[k];
   r.addEventListener('input',()=>{
     CFG[k]=+r.value;
-    if(k==='pedN'||k==='carN'||k==='resIdx'||k==='snowIdx'||k==='lightN')perfBase[k]=CFG[k];
     if(val)val.textContent=r.value;
     saveCFG();applySettings();
   });
@@ -2974,7 +2996,7 @@ document.querySelectorAll('input[type=range]').forEach(r=>{
 applySettings();
 
 // ═══════════════════ MAIN LOOP ═══════════════════
-let last=performance.now(),fpsFrames=0,fpsTime=0,perfTimer=0,fpsAvg=60;
+let last=performance.now(),fpsFrames=0,fpsTime=0,fpsAvg=60; // автонастройки производительности удалены — всё регулируется вручную в настройках
 function loop(now){
   requestAnimationFrame(loop);
   const dt=clamp((now-last)/1000,0.001,0.05);
@@ -2982,7 +3004,8 @@ function loop(now){
   const [kx,kz]=keyVector();
   const [gx,gz,glx,glz]=gamepadVector();
   if(el.modal.classList.contains('open')){modalGamepad();}
-  const mvx=clamp(kx+joyVec[0]+gx,-1,1),mvz=clamp(kz+joyVec[1]+gz,-1,1);
+  const wp=now<walkPulseUntil?walkPulse:0; // импульс шага с пульта: одно нажатие = один шаг
+  const mvx=clamp(kx+joyVec[0]+gx,-1,1),mvz=clamp(kz+joyVec[1]+gz+wp,-1,1);
   const moving=Math.hypot(mvx,mvz)>0.25;
   if(moving){activity();if(autoMode)setAuto(false);}
   if(Math.hypot(glx,glz)>0.18){
@@ -2994,10 +3017,11 @@ function loop(now){
   if(!autoMode&&now-lastActivity>CFG.idle*1000)setAuto(true);
   if(autoMode){updateAutoWalk(dt);reqWake();startNoSleep();}
   else{
-    // Пульт/клавиатура: стрелки влево/вправо поворачивают камеру
+    // Пульт/клавиатура: стрелки влево/вправо поворачивают камеру (+ импульс на одно нажатие)
     if(!el.modal.classList.contains('open')){
-      if(keys.ArrowLeft)player.yaw+=dt*2.0;
-      if(keys.ArrowRight)player.yaw-=dt*2.0;
+      const tp=now<turnPulseUntil?turnPulse:0;
+      if(down('ArrowLeft')||tp>0)player.yaw+=dt*2.0;
+      if(down('ArrowRight')||tp<0)player.yaw-=dt*2.0;
     }
     updateManual(dt,mvx,mvz);
   }
@@ -3012,33 +3036,12 @@ function loop(now){
   updateDynLights(dt);
   skyGroup.position.set(player.x,0,player.z);
   renderer.render(scene,camera);
-  fpsFrames++;fpsTime+=dt;perfTimer+=dt;
+  fpsFrames++;fpsTime+=dt;
   if(fpsTime>=0.5){
     const f=fpsFrames/fpsTime;
     fpsAvg=fpsAvg*0.6+f*0.4;
     if(CFG.fps)el.fpsHud.textContent='FPS: '+Math.round(f);
     fpsFrames=0;fpsTime=0;
-  }
-  if(perfTimer>4){
-    perfTimer=0;
-    if(fpsAvg<27){
-      // Автооптимизация двигает те же ползунки, что в меню: видно и можно поправить вручную
-      // Порядок: пешеходы → авто → снег → дин.света → разрешение (резкость вблизи держится дольше)
-      if(CFG.pedN>0)CFG.pedN=Math.max(0,CFG.pedN-10);
-      else if(CFG.carN>0)CFG.carN=Math.max(0,CFG.carN-10);
-      else if(CFG.snow&&CFG.snowIdx<2)CFG.snowIdx=CFG.snowIdx+1;
-      else if(CFG.lightN>0)CFG.lightN=Math.max(0,CFG.lightN-2);
-      else if(CFG.resIdx<6)CFG.resIdx=CFG.resIdx+1;
-      applySettings();
-    }else if(fpsAvg>50){
-      // Возврат к базовому уровню, выбранному пользователем
-      if(CFG.resIdx>perfBase.resIdx)CFG.resIdx=CFG.resIdx-1;
-      else if(CFG.lightN<perfBase.lightN)CFG.lightN=Math.min(perfBase.lightN,CFG.lightN+2);
-      else if(CFG.snow&&CFG.snowIdx>perfBase.snowIdx)CFG.snowIdx=CFG.snowIdx-1;
-      else if(CFG.carN<perfBase.carN)CFG.carN=Math.min(perfBase.carN,CFG.carN+10);
-      else if(CFG.pedN<perfBase.pedN)CFG.pedN=Math.min(perfBase.pedN,CFG.pedN+10);
-      applySettings();
-    }
   }
 }
 
@@ -3087,7 +3090,7 @@ function boot(){
   if(bootList.length){requestAnimationFrame(boot);return;}
   bootDone=true;
   window.__xmasBooted=true;
-  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v18';
+  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v19';
   el.loader.classList.add('wait');
   if(pendingStart)startGame();
 }
