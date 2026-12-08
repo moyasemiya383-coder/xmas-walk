@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v41';
+const GAME_VERSION='v42';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -177,6 +177,14 @@ if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
 if(CFG.pedN===undefined)CFG.pedN=100;
 // Плотность авто и ИИ авто управляемых ползунков больше не имеют — всегда максимум (см. CAR_CAP и AI_CAR[2])
 const RES_PCTS=[25,33,50,75,100]; // по возрастанию: вправо = выше разрешение
+// v42: компенсация размера глоу-точек. gl_PointSize задаётся в ПИКСЕЛЯХ буфера, поэтому на низком
+// разрешении та же точка накрывает бОльшую относительную площадь экрана и после растяжения буфера
+// выглядит крупным мягким пятном света. Чтобы этот вид был одинаковым на ЛЮБОМ разрешении,
+// размер точек умножается на k = разрешение%/50: 100% -> x2 (как на 50% раньше), 75% -> x1.5,
+// <=50% -> x1 (без изменений — там и так крупно). Фаллофф (1-d)^2 не трогаем — апскейл его не меняет.
+function glowKVal(){return clamp(nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100)/50,1,2);}
+var GLOW_K_MATS=[]; // глоу-материалы регистрируются здесь при создании; обновляются из applyRes
+function updateGlowK(){if(!GLOW_K_MATS)return;const k=glowKVal();for(const m of GLOW_K_MATS)m.uniforms.uGlowK.value=k;}
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
 // ВАЖНО: индекс = позиция ползунка, 0=Близко … 2=Далеко (легенда ['Близко','Средне','Далеко'])
 const DIST_PRESETS=[{far:140,fog:0.030,R:1,farR:3},{far:190,fog:0.024,R:2,farR:4},{far:260,fog:0.020,R:3,farR:5}];
@@ -198,7 +206,7 @@ try{
 }
 // ВАЖНО: setPixelRatio сам по себе буфер не меняет — обязателен setSize следом,
 // иначе ползунок разрешения не действует до случайного resize окна
-const applyRes=()=>{renderer.setPixelRatio((window.devicePixelRatio||1)*(nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100))/100);renderer.setSize(innerWidth,innerHeight);};
+const applyRes=()=>{renderer.setPixelRatio((window.devicePixelRatio||1)*(nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100))/100);renderer.setSize(innerWidth,innerHeight);updateGlowK();};
 applyRes();
 renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -225,13 +233,13 @@ scene.add(new THREE.AmbientLight(0x5e4c78,1.2));
 const GLOW_VERT=`
 attribute float size; attribute vec3 pcolor;
 varying vec3 vColor; varying float vFog;
-uniform float uFogDensity; uniform float uFogK;
+uniform float uFogDensity; uniform float uFogK; uniform float uGlowK;
 void main(){
   vColor=pcolor;
   vec4 mv=modelViewMatrix*vec4(position,1.0);
   float d=length(mv.xyz);
   vFog=(1.0-exp(-pow(d*uFogDensity,2.0)))*uFogK;
-  gl_PointSize=min(size*(210.0/max(1.0,-mv.z)),110.0);
+  gl_PointSize=min(size*(210.0/max(1.0,-mv.z))*uGlowK,110.0*uGlowK);
   gl_Position=projectionMatrix*mv;
 }`;
 const GLOW_FRAG=`
@@ -250,13 +258,14 @@ function makeGlowMat(fogK,opacity){
     uniforms:{
       uFogDensity:{value:FOG_DENSITY},
       uFogColor:{value:new THREE.Color(FOG_COLOR)},
-      uFogK:{value:fogK}, uOpacity:{value:opacity}
+      uFogK:{value:fogK}, uOpacity:{value:opacity}, uGlowK:{value:glowKVal()}
     }
   });
 }
 const MAT_GLOW_PTS=makeGlowMat(0.55,1.0);
 const MAT_SKY_PTS=makeGlowMat(0.0,1.0);
 const MAT_SNOWY=makeGlowMat(0.0,0.95);
+GLOW_K_MATS.push(MAT_GLOW_PTS,MAT_SKY_PTS,MAT_SNOWY);
 
 const MAT_SOLID=new THREE.MeshLambertMaterial({vertexColors:true});
 const MAT_EMISSIVE=new THREE.MeshBasicMaterial({vertexColors:true});
@@ -1370,7 +1379,7 @@ let FAR_R=6;
 const GLOW_VERT_FAR=`
 attribute float size; attribute vec3 pcolor;
 varying vec3 vColor; varying float vFog; varying float vFade;
-uniform float uFogDensity; uniform float uFogK; uniform float uFar;
+uniform float uFogDensity; uniform float uFogK; uniform float uFar; uniform float uGlowK;
 void main(){
   vColor=pcolor;
   vec4 mv=modelViewMatrix*vec4(position,1.0);
@@ -1378,7 +1387,7 @@ void main(){
   vFog=(1.0-exp(-pow(d*uFogDensity,2.0)))*uFogK;
   // дальние огни гаснут вместе с геометрией — не светят там, где зданий уже нет
   vFade=1.0-smoothstep(uFar-80.0,uFar-8.0,d);
-  gl_PointSize=clamp(size*(210.0/max(1.0,-mv.z)),1.6,3.5);
+  gl_PointSize=clamp(size*(210.0/max(1.0,-mv.z))*uGlowK,1.6,3.5*uGlowK);
   gl_Position=projectionMatrix*mv;
 }`;
 const GLOW_FRAG_FAR=`
@@ -1396,10 +1405,11 @@ const MAT_FAR_PTS=new THREE.ShaderMaterial({
   uniforms:{
     uFogDensity:{value:FOG_DENSITY},
     uFogColor:{value:new THREE.Color(FOG_COLOR)},
-    uFogK:{value:0.08}, uOpacity:{value:0.9},
+    uFogK:{value:0.08}, uOpacity:{value:0.9}, uGlowK:{value:glowKVal()},
     uFar:{value:(DIST_PRESETS[clamp(nnz(CFG.distIdx,0),0,2)]||DIST_PRESETS[0]).far-24}
   }
 });
+GLOW_K_MATS.push(MAT_FAR_PTS);
 const farGroup=new THREE.Group();
 scene.add(farGroup);
 // материал дальней геометрии: монотонный туман, как у ближних чанков — вдали объекты едва видны
