@@ -68,9 +68,6 @@
     <div class="row"><span>Дальность прорисовки</span><input type="range" min="0" max="2" step="1" data-k="distIdx"/><span class="val" data-for="distIdx">Далеко</span></div>
     <div class="row"><span>Динамические света</span><input type="range" min="0" max="12" step="2" data-k="lightN"/><span class="val" data-for="lightN">12</span></div>
     <div class="row"><span>Пешеходы, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="pedN"/><span class="val" data-for="pedN">100%</span></div>
-    <div class="row"><span>Плотность авто, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="carN"/><span class="val" data-for="carN">100%</span></div>
-    <div class="row"><span>ИИ пешеходов</span><input type="range" min="0" max="2" step="1" data-k="aiIdx"/><span class="val" data-for="aiIdx">Эконом</span></div>
-    <div class="row"><span>ИИ авто</span><input type="range" min="0" max="2" step="1" data-k="carAiIdx"/><span class="val" data-for="carAiIdx">Эконом</span></div>
     <div class="row"><span>Дальняя геометрия</span><div class="switch" data-k="farGeo"></div></div>
     <button class="close" id="closeModal">Готово</button>
   </div>
@@ -162,28 +159,23 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v32';
+const GAME_VERSION='v33';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
-// Направление всех ползунков единое: вправо = больше/лучше (разрешение выше, дальность дальше, ИИ полнее).
-// resIdx: 0=25% … 4=100%; distIdx: 0=Близко … 2=Далеко; aiIdx/carAiIdx: 0=Минимум … 2=Полный
+// Направление всех ползунков единое: вправо = больше/лучше (разрешение выше, дальность дальше).
+// resIdx: 0=25% … 4=100%; distIdx: 0=Близко … 2=Далеко; ИИ пешеходов привязан к ползунку «Пешеходы», авто — всегда на полную
 if(CFG.resIdx===undefined){CFG.resIdx=WEAK_DEV?2:4;CFG.distIdx=2;CFG.resVer=4;}
 else if(CFG.resVer!==4){ // разовая миграция: инверсия индексов после смены направления
   CFG.resIdx=clamp(4-CFG.resIdx,0,4);
   if(CFG.distIdx!==undefined)CFG.distIdx=clamp(2-CFG.distIdx,0,2);
-  if(CFG.aiIdx!==undefined)CFG.aiIdx=clamp(2-CFG.aiIdx,0,2);
-  if(CFG.carAiIdx!==undefined)CFG.carAiIdx=clamp(2-CFG.carAiIdx,0,2);
   CFG.resVer=4;
 }
 if(CFG.distIdx===undefined)CFG.distIdx=2;
 if(CFG.farGeo===undefined)CFG.farGeo=true;
 if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
-// ИИ пешеходов/авто: 0=Минимум, 1=Эконом, 2=Полный (LOD дальности и частоты пересчёта)
-if(CFG.aiIdx===undefined)CFG.aiIdx=1;
-if(CFG.carAiIdx===undefined)CFG.carAiIdx=1;
 if(CFG.pedN===undefined)CFG.pedN=100;
-if(CFG.carN===undefined)CFG.carN=100;
+// Плотность авто и ИИ авто управляемых ползунков больше не имеют — всегда максимум (см. CAR_CAP и AI_CAR[2])
 const RES_PCTS=[25,33,50,75,100]; // по возрастанию: вправо = выше разрешение
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
 // ВАЖНО: индекс = позиция ползунка, 0=Близко … 2=Далеко (легенда ['Близко','Средне','Далеко'])
@@ -350,14 +342,16 @@ const GT_ROAD_A=(()=>{ // 64×224 px = 8×28 м (8 px/м); пунктир у п�
   const cv=gtCanvas(64,224),ctx=cv.getContext('2d');
   gtAsphalt(ctx,64,224,'#454b58');
   ctx.fillStyle='#cac2a0';
-  for(let y=6;y<224;y+=32)ctx.fillRect(63,y,1,18);
+  // ШТРИХ ЦЕНТРИРОВАН на середине периода (y=16): паттерн зеркально-симметричен (y→32−y), иначе
+  // половины дороги (ry=0 и ry=π) дают пунктир со сдвигом фазы 0.5 м — встречные полосы «разъезжаются»
+  for(let y=7;y<224;y+=32)ctx.fillRect(63,y,1,18);
   const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
 })();
 const GT_ROAD_B=(()=>{
   const cv=gtCanvas(64,224),ctx=cv.getContext('2d');
   gtAsphalt(ctx,64,224,'#3c4250');
   ctx.fillStyle='#cac2a0';
-  for(let y=6;y<224;y+=32)ctx.fillRect(63,y,1,18);
+  for(let y=7;y<224;y+=32)ctx.fillRect(63,y,1,18); // центрированный штрих — зеркальная симметрия (см. GT_ROAD_A)
   const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
 })();
 // Перекрёсток 8×8 м — чистый асфальт без разметки
@@ -1722,6 +1716,8 @@ const peds=[];
 // LOD ИИ пешеходов: far — радиус заморозки (дальше тумана, невидим — ИИ и анимация отключены),
 // near — внутри этого радиуса ИИ считается каждый кадр, между near и far — раз в thr кадра
 const AI_PED=[{far:55,near:20,thr:4},{far:78,near:30,thr:2},{far:0,near:0,thr:0}];
+// ИИ пешеходов не имеет отдельного ползунка — следует за «Пешеходы, %»: меньше пешеходов → агрессивнее LOD
+const pedAiLvl=()=>CFG.pedN>66?2:CFG.pedN>33?1:0;
 // LOD ИИ авто: far — радиус упрощения (за ним машина просто едет по оси без проверок препятствий)
 const AI_CAR=[{far:50},{far:70},{far:0}];
 let PED_CAP=WEAK_DEV?60:130,CAR_CAP=WEAK_DEV?12:25;
@@ -1786,7 +1782,7 @@ function spawnPedGroup(){
     const along=axis==='z'?player.z:player.x;
     const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
     const side=att<3?pick([-1,1],rng):((axis==='z'?-Math.sign(fz):-Math.sign(fx))||1);
-    const farLim=(AI_PED[clamp(nnz(CFG.aiIdx,1),0,2)].far||80)-2;
+    const farLim=(AI_PED[pedAiLvl()].far||80)-2;
     pos=along+side*rand(38,Math.max(40,Math.min(80,farLim)));
   }
     if(!pedSpawnVisible(axis==='z'?line:pos,axis==='z'?pos:line))break;
@@ -2116,7 +2112,7 @@ function pedObstaclePush(p){
 function updatePeds(dt){
   const now=performance.now();
   // LOD ИИ: дальние пешеходы заморожены (они невидимы в тумане), средние — ИИ раз в N кадров
-  const AI=AI_PED[clamp(nnz(CFG.aiIdx,1),0,2)];
+  const AI=AI_PED[pedAiLvl()];
   const far2=AI.far*AI.far,near2=AI.near*AI.near;
   updatePeds.fr=(updatePeds.fr||0)+1;
   const fr=updatePeds.fr;
@@ -2457,7 +2453,7 @@ function planIntersections(){
 function updateCars(dt){
   planIntersections();
   // LOD ИИ авто: далёкие машины едут по прямой без сканирования пешеходов/машин/препятствий
-  const CAI=AI_CAR[clamp(nnz(CFG.carAiIdx,1),0,2)];
+  const CAI=AI_CAR[2]; // ИИ авто всегда полный (отдельный ползунок убран)
   const cFar2=CAI.far*CAI.far;
   let _cg=0;while(cars.length<CAR_TARGET&&_cg++<2){
     const c={g:buildCarMesh(Math.random),id:++carSeq};
@@ -3215,15 +3211,12 @@ function applySettings(){
   const setLabel=(k,txt)=>{const v=document.querySelector('.val[data-for="'+k+'"]');if(v)v.textContent=txt;};
   setLabel('resIdx',RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)]+'%');
   setLabel('distIdx',['Близко','Средне','Далеко'][clamp(nnz(CFG.distIdx,0),0,2)]);
-  setLabel('aiIdx',['Минимум','Эконом','Полный'][clamp(nnz(CFG.aiIdx,1),0,2)]);
-  setLabel('carAiIdx',['Минимум','Эконом','Полный'][clamp(nnz(CFG.carAiIdx,1),0,2)]);
   PED_CAP=clamp(Math.round((WEAK_DEV?60:130)*CFG.pedN/100),0,220);
-  CAR_CAP=clamp(Math.round((WEAK_DEV?12:25)*CFG.carN/100),0,40);
+  CAR_CAP=WEAK_DEV?12:25; // плотность авто всегда максимальная (ползунок убран)
   PED_TARGET=PED_CAP;CAR_TARGET=CAR_CAP;
   setLabel('pedN',CFG.pedN+'%');
-  setLabel('carN',CFG.carN+'%');
   const syncInput=k=>{const r=document.querySelector('input[data-k="'+k+'"]');if(r&&+r.value!==CFG[k])r.value=CFG[k];};
-  syncInput('pedN');syncInput('carN');syncInput('resIdx');syncInput('lightN');syncInput('aiIdx');syncInput('carAiIdx');
+  syncInput('pedN');syncInput('resIdx');syncInput('lightN');
 }
 document.querySelectorAll('.switch').forEach(sw=>{
   const k=sw.dataset.k;
