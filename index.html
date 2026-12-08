@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v36';
+const GAME_VERSION='v37';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -2039,8 +2039,8 @@ function goalUpdate(p,dt){
         const qx=q.P.g.position.x-p.goal.x,qz=q.P.g.position.z-p.goal.z;
         if(qx*qx+qz*qz<25)crowd++;
       }
-      const base=2*Math.pow(150,Math.random());
-      p.standLeft=Math.min(300,Math.max(2,base*clamp(1.7-0.18*crowd,0.3,1.7)));
+      // время остановки у цели: 4-16 с (равномерно); в толпе у цели — немного меньше, но не меньше 4 с
+      p.standLeft=clamp((4+Math.random()*12)*(crowd>2?0.75:1),4,16);
       p.slow=0;p.line+=p.off;p.off=0;p.blockT=0;p.lastD=1e9;p.bestD=1e9;p.creepT=0;
       return;
     }
