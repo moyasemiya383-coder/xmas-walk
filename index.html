@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v28';
+const GAME_VERSION='v29';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -322,6 +322,82 @@ function pushFlat(list,color,x,y,z,sx,sz,ry){
   list.push(g);
 }
 
+// ── Наземные текстуры (заранее сгенерированные): дороги с разметкой, тротуары, зебры ──
+// Дорожная полоса 8×28 м: асфальт + пунктир осевой, запечённый у внешнего края
+// (ось дороги — на границе ячеек; соседняя половина достраивает вторую половину пунктира)
+function gtCanvas(w,h){const cv=document.createElement('canvas');cv.width=w;cv.height=h;return cv;}
+function gtAsphalt(ctx,W,H,base){
+  ctx.fillStyle=base;ctx.fillRect(0,0,W,H);
+  for(let i=0;i<W*H/22;i++){
+    const g=(Math.random()*36-18)|0;
+    ctx.fillStyle='rgba('+clamp(69+g,0,255)+','+clamp(75+g,0,255)+','+clamp(88+g,0,255)+',0.55)';
+    ctx.fillRect(Math.random()*W,Math.random()*H,2,2);
+  }
+}
+const GT_ROAD_A=(()=>{ // 64×224 px = 8×28 м (8 px/м); пунктир у правого края (u=1)
+  const cv=gtCanvas(64,224),ctx=cv.getContext('2d');
+  gtAsphalt(ctx,64,224,'#454b58');
+  ctx.fillStyle='#cac2a0';
+  for(let y=6;y<224;y+=32)ctx.fillRect(63,y,1,18);
+  const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
+})();
+const GT_ROAD_B=(()=>{
+  const cv=gtCanvas(64,224),ctx=cv.getContext('2d');
+  gtAsphalt(ctx,64,224,'#3c4250');
+  ctx.fillStyle='#cac2a0';
+  for(let y=6;y<224;y+=32)ctx.fillRect(63,y,1,18);
+  const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
+})();
+// Перекрёсток 8×8 м — чистый асфальт без разметки
+const GT_ASPH=(()=>{
+  const cv=gtCanvas(128,128),ctx=cv.getContext('2d');
+  gtAsphalt(ctx,128,128,'#454b58');
+  const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
+})();
+// Пешеходная зебра 3×16 м: полосы поперёк хода, от бордюра до бордюра
+const GT_ZEBRA=(()=>{
+  const cv=gtCanvas(48,256),ctx=cv.getContext('2d'); // 16 px/м
+  gtAsphalt(ctx,48,256,'#454b58');
+  ctx.fillStyle='#e8eef9';
+  for(let y=10;y<247;y+=20)ctx.fillRect(0,y,48,9); // полоса 0.55 м, шаг 1.25 м
+  const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
+})();
+// Тротуарная плитка 2.5×2.5 м (плита 1.25 м, шахматный рисунок), 3 варианта цвета
+const GT_SW=[0x8f93a2,0xa09888,0x969aa8].map(col=>{
+  const cv=gtCanvas(120,120),ctx=cv.getContext('2d'); // 48 px/м
+  const hex='#'+col.toString(16).padStart(6,'0');
+  ctx.fillStyle=hex;ctx.fillRect(0,0,120,120);
+  ctx.fillStyle='rgba(0,0,0,0.16)';
+  for(let i=0;i<2;i++)for(let j=0;j<2;j++)if((i+j)%2===0)ctx.fillRect(i*60,j*60,60,60);
+  ctx.fillStyle='rgba(255,255,255,0.45)'; // светлые швы между плитами
+  ctx.fillRect(0,0,120,3);ctx.fillRect(0,60,120,3);ctx.fillRect(0,0,3,120);ctx.fillRect(60,0,3,120);
+  ctx.fillStyle='rgba(235,242,255,0.8)'; // редкие пятна снега
+  for(let i=0;i<5;i++)ctx.fillRect(Math.random()*112,Math.random()*112,4+Math.random()*6,4+Math.random()*6);
+  const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
+});
+// Материалы: 0/1 — дороги, 2..4 — тротуары, 5 — зебра, 6 — перекрёсток
+const GT_MATS=[
+  new THREE.MeshLambertMaterial({map:GT_ROAD_A}),
+  new THREE.MeshLambertMaterial({map:GT_ROAD_B}),
+  ...GT_SW.map(t=>new THREE.MeshLambertMaterial({map:t})),
+  new THREE.MeshLambertMaterial({map:GT_ZEBRA}),
+  new THREE.MeshLambertMaterial({map:GT_ASPH}),
+];
+const GT_ROADA=0,GT_ROADB=1,GT_SW0=2,GT_ZEB=5,GT_ASPHC=6;
+// Текстурная наземная накладка (B.gtex[id], мержится отдельно от MAT_SOLID)
+function pushTexQuad(B,id,x,y,z,sx,sz,ry,ur,vr){
+  if(farMode&&Math.max(sx,sz)<6)return;
+  if(!B.gtex[id])B.gtex[id]=[];
+  const g=PLANE.clone();
+  g.rotateX(-Math.PI/2);
+  const uv=g.attributes.uv;
+  for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*(ur||1),uv.getY(i)*(vr||1));
+  _q.setFromAxisAngle(_v3.set(0,1,0),ry||0);
+  _m4.compose(new THREE.Vector3(x,y,z),_q,_s3.set(sx,1,sz));
+  g.applyMatrix4(_m4);
+  B.gtex[id].push(g);
+}
+
 // ═══════════════════ PALETTES ═══════════════════
 const FEST=[0xff5a5a,0x5aff8a,0x6aa8ff,0xffd25a,0xff8ae0,0x9affd6];
 const WARM=0xffd9a0, WARM2=0xfff0d0;
@@ -370,7 +446,7 @@ function isPedZ(k,xs){
 }
 
 // ═══════════════════ BUILDER CONTEXT ═══════════════════
-function newB(){return {solid:[],emi:[],pool:[],fac:{},wtex:{},pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
+function newB(){return {solid:[],emi:[],pool:[],fac:{},wtex:{},gtex:{},pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
 // ёлки не должны перекрывать фонари: trees=[x,z,r] (радиус кроны), anchors=[x,y,z] (фонари y<5)
 function treeBlockedByLamps(B,x,z,rad){
   const rr=rad+0.9;
@@ -400,9 +476,9 @@ function smallLamp(B,x,z){
     if(!s)return;
     x=s[0];z=s[1];
   }
-  push(B.solid,CYL5,0x2a3a30,x,1.4,z,0,0.07,2.8,0.07);
-  push(B.emi,SPH,WARM,x,2.9,z,0,0.14,0.14,0.14);
-  pt(B,x,3.0,z,WARM,2.7);
+  push(B.solid,CYL5,0x2a3a30,x,1.54,z,0,0.07,2.8,0.07);
+  push(B.emi,SPH,WARM,x,3.04,z,0,0.14,0.14,0.14);
+  pt(B,x,3.14,z,WARM,2.7);
   poolLight(B,x,z,3.4,0x4a3c22);
   anchor(B,x,2.8,z);
 }
@@ -446,16 +522,17 @@ function lampPost(B,x,z,rng){
     if(!s)return;
     x=s[0];z=s[1];
   }
-  push(B.solid,CYL5,0x2a3a30,x,1.9,z,0,0.09,3.8,0.09);
-  push(B.solid,CYL5,0x2a3a30,x,3.8,z,0,0.22,0.18,0.22);
-  push(B.emi,SPH,WARM,x,3.85,z,0,0.16,0.16,0.16);
+  // основание от высоты тротуара (0.19), а не дороги
+  push(B.solid,CYL5,0x2a3a30,x,2.09,z,0,0.09,3.8,0.09);
+  push(B.solid,CYL5,0x2a3a30,x,3.99,z,0,0.22,0.18,0.22);
+  push(B.emi,SPH,WARM,x,4.04,z,0,0.16,0.16,0.16);
   poolLight(B,x,z,5.5,0x5a4929);
-  pt(B,x,3.95,z,WARM,3.1);
-  pt(B,x,3.95,z,WARM2,1.3);
-  anchor(B,x,3.8,z);
+  pt(B,x,4.14,z,WARM,3.1);
+  pt(B,x,4.14,z,WARM2,1.3);
+  anchor(B,x,3.99,z);
   aabb(B,x,z,0.22,0.22);
   // ветка-гирлянда на столбе
-  for(let i=0;i<4;i++) pt(B,x,1.2+i*0.6,z+0.12,pick(FEST,rng),0.22);
+  for(let i=0;i<4;i++) pt(B,x,1.39+i*0.6,z+0.12,pick(FEST,rng),0.22);
 }
 function firTree(B,x,z,s,rng,xmas){
   const cr=1.55*s;
@@ -1168,36 +1245,16 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
 
 // ═══════════════════ GROUND & ROADS ═══════════════════
 // Тротуар: плитка с заснеженным орнаментом
-function paveSidewalk(B,cx,cz,w,d,rng,swCol){
-  const dark=(((swCol>>16&255)*0.84|0)<<16)|(((swCol>>8&255)*0.84|0)<<8)|((swCol&255)*0.84|0);
-  const cols=Math.max(1,Math.round(w/1.25)),rows=Math.max(1,Math.round(d/1.25));
-  const tw=w/cols,td=d/rows;
-  for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
-    const tx=cx-w/2+(i+0.5)*tw,tz=cz-d/2+(j+0.5)*td;
-    if((i+j)%2===0) pushFlat(B.solid,dark,tx,0.198,tz,tw*0.96,td*0.96);
-    const r=rng();
-    if(r<0.14) pushFlat(B.solid,0xe9effc,tx+rand2(rng,-0.25,0.25),0.205,tz+rand2(rng,-0.25,0.25),rand2(rng,0.3,0.6),rand2(rng,0.3,0.6));
-    else if(r<0.22){const s2=Math.min(tw,td)*0.62;pushFlat(B.solid,0xdfe8f8,tx,0.205,tz,s2,s2,Math.PI/4);}
-  }
-  pushFlat(B.solid,0xe4ebf8,cx,0.202,cz-d/2+0.18,w,0.35);
-  pushFlat(B.solid,0xe4ebf8,cx,0.202,cz+d/2-0.18,w,0.35);
-  pushFlat(B.solid,0xe4ebf8,cx-w/2+0.18,0.202,cz,0.35,d);
-  pushFlat(B.solid,0xe4ebf8,cx+w/2-0.18,0.202,cz,0.35,d);
-}
 function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   const GROUND={city:0x3c3c48,res:0xd6e0f0,park:0xd6e0f0,bigpark:0xd6e0f0,bazaar:0x63584a,plaza:0x7e8094,grand:0x7e8094}[type]||0x3c3c48;
   pushFlat(B.solid,GROUND,ox,0.12,oz,CORE,CORE);
   for(let i=0;i<5;i++)
     pushFlat(B.solid,0xe6edfa,ox+rand2(rng,-8,8),0.13,oz+rand2(rng,-8,8),rand2(rng,1,4),rand2(rng,1,4));
-  const swCol=pick([0x8f93a2,0xa09888,0x969aa8],rng);
-  pushFlat(B.solid,swCol,ox,0.19,oz-SW_MID,CORE,SW_W);
-  pushFlat(B.solid,swCol,ox,0.19,oz+SW_MID,CORE,SW_W);
-  pushFlat(B.solid,swCol,ox-SW_MID,0.19,oz,SW_W,CORE+2*SW_W);
-  pushFlat(B.solid,swCol,ox+SW_MID,0.19,oz,SW_W,CORE+2*SW_W);
-  paveSidewalk(B,ox,oz-SW_MID,CORE,SW_W,rng,swCol);
-  paveSidewalk(B,ox,oz+SW_MID,CORE,SW_W,rng,swCol);
-  paveSidewalk(B,ox-SW_MID,oz,SW_W,CORE+2*SW_W,rng,swCol);
-  paveSidewalk(B,ox+SW_MID,oz,SW_W,CORE+2*SW_W,rng,swCol);
+  const swV=GT_SW0+Math.floor(rng()*3); // вариант тротуарной плитки
+  pushTexQuad(B,swV,ox,0.19,oz-SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
+  pushTexQuad(B,swV,ox,0.19,oz+SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
+  pushTexQuad(B,swV,ox-SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
+  pushTexQuad(B,swV,ox+SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
   const curbCol=0x93a0b4;
   pushFlat(B.solid,curbCol,ox,0.185,oz-CURB_MID,CORE+2*SW_W,CURB_W);
   pushFlat(B.solid,curbCol,ox,0.185,oz+CURB_MID,CORE+2*SW_W,CURB_W);
@@ -1232,25 +1289,28 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
       if(horiz) bench(B,rx+dx*3,rz+rand2(rng,-6,6),Math.PI/2,rng);
       else bench(B,rx+rand2(rng,-6,6),rz+dz*3,0,rng);
     } else {
-      pushFlat(B.solid,horiz?ASPH:ASPH2,rx,0.06,rz,horiz?8:28,horiz?28:8);
-      if(dx>0||dz>0){
-        for(let d=-12;d<=12;d+=4){
-          if(d>-2.5&&d<2.5) continue;
-          if(horiz) pushFlat(B.solid,0xcac2a0,rx+4,0.08,rz+d,0.25,2.2);
-          else pushFlat(B.solid,0xcac2a0,rx+d,0.08,rz+4,2.2,0.25);
-        }
-      }
-      for(let k=0;k<7;k++){
-        if(horiz) pushFlat(B.solid,0xcfd4e2,ox+dx*(15.3+k*1.15),0.09,oz,0.55,3.4);
-        else pushFlat(B.solid,0xcfd4e2,ox,0.09,oz+dz*(15.3+k*1.15),3.4,0.55);
-      }
+      // дорога — текстурная полоса 8×28 м с запечённым пунктиром осевой у внешнего края
+      // (ось дороги на границе ячеек: у E/W край +x/-x, у N/S — поворот плоскости ±90°)
+      if(horiz) pushTexQuad(B,GT_ROADA,rx,0.06,rz,8,28,dx>0?0:Math.PI,1,1);
+      else pushTexQuad(B,GT_ROADB,rx,0.06,rz,8,28,dz>0?-Math.PI/2:Math.PI/2,1,1);
     }
   }
   for(const sx of[-1,1])for(const sz of[-1,1]){
     const cx=ox+sx*18, cz=oz+sz*18;
     const px=sx>0?pedXp:pedXm, pz=sz>0?pedZp:pedZm;
     if(px&&pz){ pushFlat(B.solid,0x82849a,cx,0.10,cz,8,8); continue; }
-    pushFlat(B.solid,ASPH,cx,0.06,cz,8,8);
+    pushTexQuad(B,GT_ASPHC,cx,0.062,cz,8,8,0,1,1);
+  }
+  // Пешеходные переходы (зебры) — по линиям тротуаров через дорожные полосы, у перекрёстков:
+  // именно здесь авторежим и пешеходы пересекают дороги (линии x/z=44k±11.5).
+  // Каждую полосу обслуживает одна ячейка (N и E), соседние достраивают S и W — без дублей.
+  if(!pedZp){
+    pushTexQuad(B,GT_ZEB,ox-11.5,0.095,oz+22,3,16,0,1,1);
+    pushTexQuad(B,GT_ZEB,ox+11.5,0.095,oz+22,3,16,0,1,1);
+  }
+  if(!pedXp){
+    pushTexQuad(B,GT_ZEB,ox+22,0.095,oz-11.5,3,16,Math.PI/2,1,1);
+    pushTexQuad(B,GT_ZEB,ox+22,0.095,oz+11.5,3,16,Math.PI/2,1,1);
   }
   lampPost(B,ox-13.5,oz-13.5,rng); lampPost(B,ox+13.5,oz-13.5,rng);
   lampPost(B,ox-13.5,oz+13.5,rng); lampPost(B,ox+13.5,oz+13.5,rng);
@@ -1403,6 +1463,7 @@ function buildChunk(ix,iz){
   if(B.solid.length)addStatic(mergeGeos(B.solid),MAT_SOLID);
   for(const fv in B.fac){if(B.fac[fv].length)addStatic(mergeGeos(B.fac[fv]),FACADE_MATS[+fv]);}
   for(const fv in B.wtex){if(B.wtex[fv].length)addStatic(mergeGeos(B.wtex[fv]),FACADE_WALL_MATS[+fv]);}
+  for(const gid in B.gtex){if(B.gtex[gid].length)addStatic(mergeGeos(B.gtex[gid]),GT_MATS[+gid]);}
   if(B.emi.length)addStatic(mergeGeos(B.emi),MAT_EMISSIVE);
   if(B.pool.length)addStatic(mergeGeos(B.pool),MAT_POOL);
   if(B.pp.length){
