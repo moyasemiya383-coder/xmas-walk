@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v47';
+const GAME_VERSION='v48';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -646,8 +646,8 @@ function monument(B,x,z,rng){
   push(B.solid,CYL6,fig,x+0.3,3.9,z,0.5,0.12,1.0,0.12);
   push(B.solid,SPH,0xffe9b0,x+0.62,4.4,z,0,0.16,0.16,0.16);
   pt(B,x+0.62,4.4,z,0xffe9b0,1.6);
-  // венок на постаменте
-  garland(B,x-1.4,2.1,z-0.2,x+1.4,2.1,z-0.2,0.2,0.4,rng,FEST);
+  // венок на постаменте — вровень с верхней кромкой (раньше концы висели в воздухе за постаментом)
+  garland(B,x-1.0,1.8,z-0.2,x+1.0,1.8,z-0.2,0.12,0.4,rng,FEST);
   aabb(B,x,z,1.8,1.8);
   anchor(B,x,3.2,z);
   regSpot(B,x,z,'monument',1.8,1.8);
@@ -1014,9 +1014,12 @@ function buildCity(B,ox,oz,rng){
     const d1=rand2(rng,16,19), d2=rand2(rng,16,19);
     building(B,ox-half/2-gap/2,oz,half,d1,3+Math.floor(rng()*5),rng,true);
     building(B,ox+half/2+gap/2,oz,half,d2,3+Math.floor(rng()*6),rng,true);
-    // узкий переулок с гирляндами
-    for(let i=0;i<3;i++)
-      garland(B,ox-gap/2-0.4,4.3+i*0.7,oz-d1/2+2,ox-gap/2-0.4,4.3+i*0.7,oz+d1/2-2,0.12,0.7,rng,FEST);
+    // узкий переулок с гирляндами: v48 — на стенах ОБЕИХ зданий (раньше только левая,
+    // и на 0.4м ВНУТРИ стены — точки были спрятаны в геометрии)
+    for(let i=0;i<3;i++){
+      garland(B,ox-1.05,4.3+i*0.7,oz-d1/2+2,ox-1.05,4.3+i*0.7,oz+d1/2-2,0.12,0.7,rng,FEST);
+      garland(B,ox+1.05,4.3+i*0.7,oz-d2/2+2,ox+1.05,4.3+i*0.7,oz+d2/2-2,0.12,0.7,rng,FEST);
+    }
     binBox(B,ox-1,oz-d1/2+1.5); binBox(B,ox+1,oz+d2/2-1.5);
   } else if(p<0.82){
     const s=5.2;
@@ -1129,15 +1132,11 @@ function buildPark(B,ox,oz,rng){
     const a=i/4*TAU+0.4;
     smallLamp(B,ox+Math.cos(a)*3.4,oz+Math.sin(a)*3.4);
   }
-  // гирлянды между деревьями + лучи от центра к фонарям
-  for(let i=0;i<3;i++){
-    const a1=rng()*TAU,a2=rng()*TAU,r1=5+rng()*4,r2=5+rng()*4;
-    garland(B,ox+Math.cos(a1)*r1,3.2,oz+Math.sin(a1)*r1,ox+Math.cos(a2)*r2,3.2,oz+Math.sin(a2)*r2,1.0,0.8,rng,FEST);
-  }
-  for(let i=0;i<4;i++){
-    const a=i/4*TAU+0.4;
-    garland(B,ox,4.0,oz,ox+Math.cos(a)*3.4,2.95,oz+Math.sin(a)*3.4,0.4,0.5,rng,FEST);
-  }
+  // v48: гирлянды больше не висят в воздухе: периметр — между 4 фонарями (r=3.4, высота столбика 2.9),
+  // лучи от центра — только когда в центре высокий объект (монумент/беседка/ель); у фонтана лучей нет
+  const pl=[];for(let i=0;i<4;i++){const a=i/4*TAU+0.4;pl.push([ox+Math.cos(a)*3.4,oz+Math.sin(a)*3.4]);}
+  for(let i=0;i<4;i++)garland(B,pl[i][0],2.9,pl[i][1],pl[(i+1)%4][0],2.9,pl[(i+1)%4][1],0.25,0.5,rng,FEST);
+  if(c<0.72)for(let i=0;i<4;i++)garland(B,ox,4.0,oz,pl[i][0],2.95,pl[i][1],0.4,0.5,rng,FEST);
 }
 function buildBazaar(B,ox,oz,rng){
   const grid=[];
@@ -1162,11 +1161,16 @@ function buildBazaar(B,ox,oz,rng){
     const fx=ox+rand2(rng,-8.5,8.5), fz=oz+rand2(rng,-8.5,8.5);
     if(free(fx,fz,4.6)) firTree(B,fx,fz,1.2,rng,true);
   }
-  // гирлянда по периметру базара между угловыми столбами
+  // гирлянда по периметру между угловыми столбами (фонари ±13.5 из buildGroundRoads) в 2 яруса
   garland(B,ox-13.5,3.6,oz-13.5,ox+13.5,3.6,oz-13.5,0.8,0.7,rng,FEST);
   garland(B,ox-13.5,3.6,oz+13.5,ox+13.5,3.6,oz+13.5,0.8,0.7,rng,FEST);
   garland(B,ox-13.5,3.6,oz-13.5,ox-13.5,3.6,oz+13.5,0.8,0.7,rng,FEST);
   garland(B,ox+13.5,3.6,oz-13.5,ox+13.5,3.6,oz+13.5,0.8,0.7,rng,FEST);
+  // v48: второй ярус — больше огней над базаром
+  garland(B,ox-13.5,4.7,oz-13.5,ox+13.5,4.7,oz-13.5,0.9,0.8,rng,FEST);
+  garland(B,ox-13.5,4.7,oz+13.5,ox+13.5,4.7,oz+13.5,0.9,0.8,rng,FEST);
+  garland(B,ox-13.5,4.7,oz-13.5,ox-13.5,4.7,oz+13.5,0.9,0.8,rng,FEST);
+  garland(B,ox+13.5,4.7,oz-13.5,ox+13.5,4.7,oz+13.5,0.9,0.8,rng,FEST);
 }
 function buildPlaza(B,ox,oz,rng){
   for(let gx=0;gx<4;gx++)for(let gz=0;gz<4;gz++){
@@ -1177,8 +1181,14 @@ function buildPlaza(B,ox,oz,rng){
     firTree(B,ox+qx,oz+qz,rand2(rng,1.1,1.6),rng,true);
     bench(B,ox+qx*0.8,oz+qz*0.8,Math.atan2(-qx,-qz),rng);
   }
-  garland(B,ox-10,6.5,oz-10,ox+10,6.5,oz+10,1.4,0.8,rng,FEST);
-  garland(B,ox-10,6.5,oz+10,ox+10,6.5,oz-10,1.4,0.8,rng,FEST);
+  // v48: периметр площади — гирлянда от фонарей к ёлкам и между ёлками (концы на реальных объектах,
+  // раньше диагонали висели в воздухе)
+  garland(B,ox,3.9,oz-9,ox+8,3.2,oz-8,0.2,0.6,rng,FEST);
+  garland(B,ox+8,3.2,oz-8,ox+8,3.2,oz+8,0.2,0.6,rng,FEST);
+  garland(B,ox+8,3.2,oz+8,ox,3.9,oz+9,0.2,0.6,rng,FEST);
+  garland(B,ox,3.9,oz+9,ox-8,3.2,oz+8,0.2,0.6,rng,FEST);
+  garland(B,ox-8,3.2,oz+8,ox-8,3.2,oz-8,0.2,0.6,rng,FEST);
+  garland(B,ox-8,3.2,oz-8,ox,3.9,oz-9,0.2,0.6,rng,FEST);
   lampPost(B,ox,oz-9,rng); lampPost(B,ox,oz+9,rng);
 }
 // ГРАНД-ПЛОЩАДЬ: монументальное здание, сцена, огромная ёлка, палаточный базар
@@ -1243,11 +1253,12 @@ function buildGrand(B,ox,oz,ix,iz,rng){
   }
   if(qx===0) archway(B,ox-15.2,oz,Math.PI/2,rng);
   if(qz===0) archway(B,ox,oz-15.2,0,rng);
-  // светящиеся перекрёстные гирлянды над площадью
-  garland(B,ox-11,8.5,oz-11,ox+11,8.5,oz+11,1.2,0.9,rng,FEST);
-  garland(B,ox-11,8.5,oz+11,ox+11,8.5,oz-11,1.2,0.9,rng,FEST);
-  garland(B,ox-11,7.5,oz,ox+11,7.5,oz,1.0,0.9,rng,FEST);
-  garland(B,ox,7.5,oz-11,ox,7.5,oz+11,1.0,0.9,rng,FEST);
+  // v48: гирлянды на реальных опорах. Кольцо по 4 фонарям площади (±13.5 из buildGroundRoads);
+  // в квартале гигантской ёлки (treeQ) — лучи от вершины ёлки к фонарям. Диагонали «в воздухе»
+  // и линии, клиппующие монументальное здание/беседку, убраны.
+  const gq=[[13.5,13.5],[-13.5,13.5],[-13.5,-13.5],[13.5,-13.5]];
+  for(let i=0;i<4;i++)garland(B,ox+gq[i][0],5.0,oz+gq[i][1],ox+gq[(i+1)%4][0],5.0,oz+gq[(i+1)%4][1],0.7,0.9,rng,FEST);
+  if(treeQ)for(let i=0;i<4;i++)garland(B,ox,10.5,oz,ox+gq[i][0],4.8,oz+gq[i][1],1.2,0.9,rng,FEST);
   if(qx===0&&qz===0){
     garland(B,ox-15,5.5,oz,ox,5.5,oz-15,1.0,0.8,rng,FEST);
   }
@@ -1294,10 +1305,14 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
     bench(B,bx,bz,Math.round(rng()*4)*Math.PI/2,rng);
     placed.push([bx,bz]);
   }
-  for(let i=0;i<3;i++){
-    const a1=rng()*TAU,a2=rng()*TAU,r1=5+rng()*5,r2=5+rng()*5;
-    garland(B,ox+Math.cos(a1)*r1,3.6,oz+Math.sin(a1)*r1,ox+Math.cos(a2)*r2,3.6,oz+Math.sin(a2)*r2,1.3,0.8,rng,FEST);
-  }
+  // v48: угловые столбики + кольцо гирлянд между ними (концы на реальных столбах; раньше 3 гирлянды
+  // натягивались между случайными точками и висели в воздухе)
+  for(const [pxx,pzz] of[[-9,-9],[9,-9],[-9,9],[9,9]])
+    push(B.solid,CYL5,0x6a5a44,ox+pxx,1.6,oz+pzz,0,0.09,3.2,0.09);
+  garland(B,ox-9,3.1,oz-9,ox+9,3.1,oz-9,0.6,0.8,rng,FEST);
+  garland(B,ox-9,3.1,oz+9,ox+9,3.1,oz+9,0.6,0.8,rng,FEST);
+  garland(B,ox-9,3.1,oz-9,ox-9,3.1,oz+9,0.6,0.8,rng,FEST);
+  garland(B,ox+9,3.1,oz-9,ox+9,3.1,oz+9,0.6,0.8,rng,FEST);
   for(let i=0;i<3;i++){
     smallLamp(B,ox+rand2(rng,-9,9),oz+rand2(rng,-9,9));
   }
@@ -1374,12 +1389,17 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   }
   lampPost(B,ox-13.5,oz-13.5,rng); lampPost(B,ox+13.5,oz-13.5,rng);
   lampPost(B,ox-13.5,oz+13.5,rng); lampPost(B,ox+13.5,oz+13.5,rng);
-  garland(B,ox+13.5,5.0,oz+13.5,ox+30.5,5.0,oz+13.5,0.9,0.9,rng,FEST);
-  garland(B,ox+13.5,5.0,oz-13.5,ox+30.5,5.0,oz-13.5,0.9,0.9,rng,FEST);
-  garland(B,ox-13.5,5.0,oz+13.5,ox-13.5,5.0,oz+30.5,0.9,0.9,rng,FEST);
-  garland(B,ox-13.5,5.0,oz-13.5,ox-13.5,5.0,oz+30.5,0.9,0.9,rng,FEST);
-  garland(B,ox+13.5,4.6,oz-13.5,ox+13.5,4.6,oz+13.5,0.5,0.8,rng,FEST);
-  garland(B,ox-13.5,4.6,oz+13.5,ox+13.5,4.6,oz+13.5,0.5,0.8,rng,FEST);
+  // v48: симметричные гирлянды. Кольцо из 4 сторон вокруг ОДНОГО перекрёстка на ячейку
+  // (СВ-угол; каждое пересечение принадлежит ровно одной ячейке — дублей нет): у каждого
+  // перекрёстка ровно по одной гирлянде на каждую из 4 сторон (раньше 2 с одной, 0 с противоположной).
+  // Все концы — на фонарных столбах (±13.5 есть в каждой ячейке) — ничего не висит в воздухе.
+  garland(B,ox+13.5,4.9,oz+13.5,ox+30.5,4.9,oz+13.5,0.7,0.8,rng,FEST);
+  garland(B,ox+13.5,4.9,oz+30.5,ox+30.5,4.9,oz+30.5,0.7,0.8,rng,FEST);
+  garland(B,ox+13.5,4.9,oz+13.5,ox+13.5,4.9,oz+30.5,0.7,0.8,rng,FEST);
+  garland(B,ox+30.5,4.9,oz+13.5,ox+30.5,4.9,oz+30.5,0.7,0.8,rng,FEST);
+  // линии вдоль улиц между перекрёстками (тоже от столба к столбу)
+  garland(B,ox+13.5,4.9,oz-13.5,ox+13.5,4.9,oz+13.5,0.5,0.8,rng,FEST);
+  garland(B,ox-13.5,4.9,oz+13.5,ox+13.5,4.9,oz+13.5,0.5,0.8,rng,FEST);
 }
 
 // ═══════════════════ CHUNK SYSTEM (бесконечный город) ═══════════════════
