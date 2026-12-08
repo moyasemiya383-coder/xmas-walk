@@ -159,21 +159,29 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v29';
+const GAME_VERSION='v30';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
-if(CFG.resIdx===undefined)CFG.resIdx=WEAK_DEV?2:0;
-else if(CFG.resVer!==3){CFG.resIdx=clamp(CFG.resIdx-2,0,4);CFG.resVer=3;}
-if(CFG.distIdx===undefined)CFG.distIdx=0;
+// Направление всех ползунков единое: вправо = больше/лучше (разрешение выше, дальность дальше, ИИ полнее).
+// resIdx: 0=25% … 4=100%; distIdx: 0=Близко … 2=Далеко; aiIdx/carAiIdx: 0=Минимум … 2=Полный
+if(CFG.resIdx===undefined){CFG.resIdx=WEAK_DEV?2:4;CFG.distIdx=2;CFG.resVer=4;}
+else if(CFG.resVer!==4){ // разовая миграция: инверсия индексов после смены направления
+  CFG.resIdx=clamp(4-CFG.resIdx,0,4);
+  if(CFG.distIdx!==undefined)CFG.distIdx=clamp(2-CFG.distIdx,0,2);
+  if(CFG.aiIdx!==undefined)CFG.aiIdx=clamp(2-CFG.aiIdx,0,2);
+  if(CFG.carAiIdx!==undefined)CFG.carAiIdx=clamp(2-CFG.carAiIdx,0,2);
+  CFG.resVer=4;
+}
+if(CFG.distIdx===undefined)CFG.distIdx=2;
 if(CFG.farGeo===undefined)CFG.farGeo=true;
 if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
-// ИИ пешеходов/авто: 0=Полный, 1=Эконом, 2=Минимум (LOD дальности и частоты пересчёта)
+// ИИ пешеходов/авто: 0=Минимум, 1=Эконом, 2=Полный (LOD дальности и частоты пересчёта)
 if(CFG.aiIdx===undefined)CFG.aiIdx=1;
 if(CFG.carAiIdx===undefined)CFG.carAiIdx=1;
 if(CFG.pedN===undefined)CFG.pedN=100;
 if(CFG.carN===undefined)CFG.carN=100;
-const RES_PCTS=[100,75,50,33,25]; // убраны варианты >100% — они не дают пользы
+const RES_PCTS=[25,33,50,75,100]; // по возрастанию: вправо = выше разрешение
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
 const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:5},{far:190,fog:0.024,R:2,farR:4},{far:140,fog:0.030,R:1,farR:3}];
 // Снегопад всегда на максимум (настройки снега убраны)
@@ -1082,9 +1090,10 @@ function buildPark(B,ox,oz,rng){
 }
 function buildBazaar(B,ox,oz,rng){
   const grid=[];
-  for(const gx of[-6.5,0,6.5]) for(const gz of[-7,0,7]){
-    const tx=ox+gx+rand2(rng,-0.4,0.4), tz=oz+gz+rand2(rng,-0.4,0.4);
-    if(rng()<0.85){ tent(B,tx,tz,rng,rand2(rng,1.1,1.35),true); grid.push([tx,tz]); }
+  // шаг сетки ≥ двух радиусов шатра (2×2.6×s) — иначе конусы перекрываются и мерцают
+  for(const gx of[-6.8,0,6.8]) for(const gz of[-7.2,0,7.2]){
+    const tx=ox+gx+rand2(rng,-0.35,0.35), tz=oz+gz+rand2(rng,-0.35,0.35);
+    if(rng()<0.85){ tent(B,tx,tz,rng,rand2(rng,1.0,1.15),true); grid.push([tx,tz]); }
   }
   const free=(x,z,r)=>!grid.some(g=>Math.hypot(g[0]-x,g[1]-z)<r);
   // ряды огней над проходами
@@ -1207,10 +1216,10 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
       push(B.solid,SPH,0x8a8a96,ox+3+Math.cos(a)*4.8,0.3,oz+2+Math.sin(a)*3.6,0,0.4,0.3,0.4);
     }
   } else {
-    for(let i=0;i<3;i++) tent(B,ox-3.5+i*3.5,oz-4,rng,1.15,true);
+    for(let i=0;i<3;i++) tent(B,ox-7+i*7,oz-4,rng,1.15,true);
     garland(B,ox-8,4.4,oz+2,ox+8,4.4,oz+2,0.7,0.7,rng,FEST);
   }
-  const tentSpots=[-3.5,0,3.5];
+  const tentSpots=[-7,0,7];
   const placed=[];
   const n=8+Math.floor(rng()*4);
   for(let i=0;i<n;i++){
@@ -1220,7 +1229,7 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
     if((qx===1&&qz===1)||(qx===0&&qz===0)){
       if(Math.hypot(tx-ox,tz-oz)<5.5) continue;
     } else if(qx===0&&qz===1){
-      if(tentSpots.some(t=>Math.hypot(tx-(ox+t),tz-(oz-4))<4.2)) continue;
+      if(tentSpots.some(t=>Math.hypot(tx-(ox+t),tz-(oz-4))<4.6)) continue;
     }
     if(placed.some(p=>Math.hypot(p[0]-tx,p[1]-tz)<3.4)) continue;
     placed.push([tx,tz]);
@@ -1708,9 +1717,9 @@ function makePed(rng,kid){
 const peds=[];
 // LOD ИИ пешеходов: far — радиус заморозки (дальше тумана, невидим — ИИ и анимация отключены),
 // near — внутри этого радиуса ИИ считается каждый кадр, между near и far — раз в thr кадра
-const AI_PED=[{far:0,near:0,thr:0},{far:78,near:30,thr:2},{far:55,near:20,thr:4}];
+const AI_PED=[{far:55,near:20,thr:4},{far:78,near:30,thr:2},{far:0,near:0,thr:0}];
 // LOD ИИ авто: far — радиус упрощения (за ним машина просто едет по оси без проверок препятствий)
-const AI_CAR=[{far:0},{far:70},{far:50}];
+const AI_CAR=[{far:50},{far:70},{far:0}];
 let PED_CAP=WEAK_DEV?60:130,CAR_CAP=WEAK_DEV?12:25;
 let PED_TARGET=PED_CAP,CAR_TARGET=CAR_CAP;
 function poiPick(rng){
@@ -3182,9 +3191,9 @@ function applySettings(){
   snowGeo.setDrawRange(0,snowOn?SNOW_MAX:0);
   const setLabel=(k,txt)=>{const v=document.querySelector('.val[data-for="'+k+'"]');if(v)v.textContent=txt;};
   setLabel('resIdx',RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)]+'%');
-  setLabel('distIdx',['Далеко','Средне','Близко'][clamp(nnz(CFG.distIdx,0),0,2)]);
-  setLabel('aiIdx',['Полный','Эконом','Минимум'][clamp(nnz(CFG.aiIdx,1),0,2)]);
-  setLabel('carAiIdx',['Полный','Эконом','Минимум'][clamp(nnz(CFG.carAiIdx,1),0,2)]);
+  setLabel('distIdx',['Близко','Средне','Далеко'][clamp(nnz(CFG.distIdx,0),0,2)]);
+  setLabel('aiIdx',['Минимум','Эконом','Полный'][clamp(nnz(CFG.aiIdx,1),0,2)]);
+  setLabel('carAiIdx',['Минимум','Эконом','Полный'][clamp(nnz(CFG.carAiIdx,1),0,2)]);
   PED_CAP=clamp(Math.round((WEAK_DEV?60:130)*CFG.pedN/100),0,220);
   CAR_CAP=clamp(Math.round((WEAK_DEV?12:25)*CFG.carN/100),0,40);
   PED_TARGET=PED_CAP;CAR_TARGET=CAR_CAP;
