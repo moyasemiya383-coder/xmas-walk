@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v44';
+const GAME_VERSION='v45';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -1444,16 +1444,18 @@ function buildFarLights(ix,iz){
   const type=cellType(ix,iz);
   const ox=ix*CELL, oz=iz*CELL;
   const B=newB();
+  B.facVar=facVarsFor(ix,iz); // v45: обязательно до строителей — building() читает facVar и в far-режиме
   farMode=1;farB=B;
-  buildGroundRoads(B,ox,oz,ix,iz,rng,type);
-  if(type==='city')buildCity(B,ox,oz,rng);
-  else if(type==='res')buildRes(B,ox,oz,rng);
-  else if(type==='park')buildPark(B,ox,oz,rng);
-  else if(type==='bazaar')buildBazaar(B,ox,oz,rng);
-  else if(type==='plaza')buildPlaza(B,ox,oz,rng);
-  else if(type==='grand')buildGrand(B,ox,oz,ix,iz,rng);
-  else if(type==='bigpark')buildBigPark(B,ox,oz,ix,iz,rng);
-  farMode=0;farB=null;
+  try{ // v45: finally гарантирует сброс farMode даже при исключении в строителях
+    buildGroundRoads(B,ox,oz,ix,iz,rng,type);
+    if(type==='city')buildCity(B,ox,oz,rng);
+    else if(type==='res')buildRes(B,ox,oz,rng);
+    else if(type==='park')buildPark(B,ox,oz,rng);
+    else if(type==='bazaar')buildBazaar(B,ox,oz,rng);
+    else if(type==='plaza')buildPlaza(B,ox,oz,rng);
+    else if(type==='grand')buildGrand(B,ox,oz,ix,iz,rng);
+    else if(type==='bigpark')buildBigPark(B,ox,oz,ix,iz,rng);
+  }finally{farMode=0;farB=null;}
   const entry=[];
   // Дальняя геометрия отключена — рисуем только glow-точки огней (она всё равно растворена в тумане)
   if(CFG.farGeo&&B.solid.length){
@@ -1496,24 +1498,31 @@ function updateFarLights(px,pz,budget){
   q.sort((a,b)=>a[2]-b[2]);
   const t0=performance.now();
   for(let i=0;i<Math.min(budget,q.length);i++){
-    buildFarLights(q[i][0],q[i][1]);
+    const fk=q[i][0]+','+q[i][1];
+    try{buildFarLights(q[i][0],q[i][1]);} // v45: один плохой чанк не убивает кадр и не залипает farMode
+    catch(e){
+      const n=(farFail.get(fk)||0)+1;farFail.set(fk,n);
+      if(n>=3){farLights.set(fk,[]);console.warn('far chunk skipped after',n,'failures:',fk,e&&e.message);}
+    }
     if(performance.now()-t0>6)break;
   }
 }
+const farFail=new Map();
 scene.add(chunkGroup);
+// v45: варианты фасада чанка — единый helper, нужен и ближнему buildChunk, и дальнему buildFarLights.
+// v40-v44: buildFarLights не задавал B.facVar -> building() падал с TypeError в far-режиме;
+// исключение оставляло farMode=1, а push() в этом режиме отсекает всю мелкую геометрию (<2.2):
+// стволы елок, снеговиков, подарки, леденцы, фигуры памятников, верхушки деревьев.
+// Оставались только столбы и палки. Плюс дальние city-чанки вечно падали и не строились.
+function facVarsFor(ix,iz){const rv=rng2(ix,iz,909);return[Math.floor(rv()*8),Math.floor(rv()*8)];}
 function buildChunk(ix,iz){
   const key=ix+','+iz;
   if(chunks.has(key)) return;
   const rng=rng2(ix,iz,101);
   const type=cellType(ix,iz);
   const B=newB();
-  // v40: не более 2 вариантов фасада на чанк (отдельный seeded-rng — раскладка мира не меняется):
-  // было до 8 fac-мешей + 8 wtex-мешей на чанк, станет ≤2+2. Соседние дома в блоке и в жизни
-  // обычно однотипные; разные чанки по-прежнему различаются между собой
-  {
-    const rv=rng2(ix,iz,909);
-    B.facVar=[Math.floor(rv()*8),Math.floor(rv()*8)];
-  }
+  // v40/v45: не более 2 вариантов фасада на чанк (тот же seed, что и в buildFarLights)
+  B.facVar=facVarsFor(ix,iz);
   const ox=ix*CELL, oz=iz*CELL;
   buildGroundRoads(B,ox,oz,ix,iz,rng,type);
   if(type==='city')buildCity(B,ox,oz,rng);
@@ -1565,10 +1574,16 @@ function updateChunks(px,pz,budget){
   q.sort((a,b)=>a[2]-b[2]);
   const t0=performance.now();
   for(let i=0;i<Math.min(budget,q.length);i++){
-    buildChunk(q[i][0],q[i][1]);
+    const ck=q[i][0]+','+q[i][1];
+    try{buildChunk(q[i][0],q[i][1]);} // v45: защита кадра от падения строителя
+    catch(e){
+      const n=(chunkFail.get(ck)||0)+1;chunkFail.set(ck,n);
+      if(n>=3){chunks.set(ck,{meshes:[],anchors:[],aabbs:[],spots:[]});console.warn('chunk skipped after',n,'failures:',ck,e&&e.message);}
+    }
     if(performance.now()-t0>8)break;
   }
 }
+const chunkFail=new Map();
 const obstGrid=new Map();
 function obstAdd(a){
   const gx1=Math.floor(a.x1/5),gx2=Math.floor(a.x2/5),gz1=Math.floor(a.z1/5),gz2=Math.floor(a.z2/5);
