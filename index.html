@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v37';
+const GAME_VERSION='v38';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -2243,9 +2243,25 @@ function updatePeds(dt){
     const standing=(p.goal&&p.stage==='stand'&&!(p.back>0))||p.yieldT>0;
     p.wobA=lerp(p.wobA===undefined?1:p.wobA,standing?0:1,Math.min(1,dt*4));
     const w=Math.sin(p.wob+performance.now()*0.001)*0.4*p.wobA+(p.off||0);
-    if(p.axis==='z'){p.P.g.position.set(p.line+w,0,p.pos);p.P.g.rotation.y=p.dir>0?0:Math.PI;}
-    else{p.P.g.position.set(p.pos,0,p.line+w);p.P.g.rotation.y=p.dir>0?Math.PI/2:-Math.PI/2;}
-    if(standing)p.P.g.rotation.y=Math.atan2(p.goal.x-p.P.g.position.x,p.goal.z-p.P.g.position.z);
+    if(p.axis==='z'){p.P.g.position.set(p.line+w,0,p.pos);}
+    else{p.P.g.position.set(p.pos,0,p.line+w);}
+    // v38: тело всегда смотрит в сторону фактического движения (после стоянки/объезда
+    // не идёт боком): угол из дельты позиции за кадр, плавный доворот; стоя — лицом к цели
+    {
+      const gx=p.P.g.position.x,gz=p.P.g.position.z;
+      if(standing){
+        p.P.g.rotation.y=Math.atan2(p.goal.x-gx,p.goal.z-gz);
+      }else{
+        const mdx=gx-(p.pvx===undefined?gx:p.pvx),mdz=gz-(p.pvz===undefined?gz:p.pvz);
+        p.pvx=gx;p.pvz=gz;
+        if(mdx*mdx+mdz*mdz>1e-8){
+          const tgt=Math.atan2(mdx,mdz);
+          let dd=(tgt-p.P.g.rotation.y)%(Math.PI*2);
+          if(dd>Math.PI)dd-=Math.PI*2;else if(dd<-Math.PI)dd+=Math.PI*2;
+          p.P.g.rotation.y+=dd*Math.min(1,dt*8);
+        }
+      }
+    }
     pedObstaclePush(p);
     if(!standing)p.t+=dt*p.speed*(p.kid?4.4:3.4);
     const s1=Math.sin(p.t),c1=Math.cos(p.t);
