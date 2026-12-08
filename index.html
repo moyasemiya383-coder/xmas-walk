@@ -48,12 +48,12 @@
   <div class="btn" id="btnHelp" title="Помощь">!</div>
   <div class="btn" id="btnSettings" title="Настройки">⚙</div>
 </div>
-<div id="helpBubble"><b>Управление:</b><br>• Левая половина экрана — джойстик<br>• Правая — свайп для поворота взгляда<br>• WASD / стрелки / геймпад<br>• Через несколько секунд простоя включится авто-прогулка</div>
+<div id="helpBubble"><b>Управление:</b><br>• Пульт/клавиатура: ↑↓ — идти, ←→ — поворот, ОК — выйти из авто-прогулки<br>• Телефон: левая половина — движение, правая — поворот взгляда<br>• WASD / геймпад<br>• Через несколько секунд простоя включится авто-прогулка</div>
 <div id="autoBadge">АВТО-ПРОГУЛКА</div>
 <div id="fpsHud">FPS: --</div>
 <div id="modal">
   <div class="panel">
-    <h2>Настройки · v15</h2>
+    <h2>Настройки · v16</h2>
     <div class="row"><span>Снегопад</span><div class="switch" data-k="snow"></div></div>
     <div class="row"><span>Музыка</span><div class="switch" data-k="music"></div></div>
     <div class="row"><span>Громкость</span><input type="range" min="0" max="100" value="50" data-k="vol"/><span class="val" data-for="vol">50</span></div>
@@ -70,7 +70,7 @@
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v15</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v16</div><div class="bar"><div id="prog"></div></div></div>
 
 <script>
 (function(){
@@ -2687,19 +2687,38 @@ function lockPortrait(){
   try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('portrait').catch(()=>{});}catch(e){}
 }
 lockPortrait();
+// Пульт ТВ-бокса: у клавиш бывает только e.key или keyCode, e.code может отсутствовать или быть 'Unidentified'
+const KEYCODE_MAP={38:'ArrowUp',40:'ArrowDown',37:'ArrowLeft',39:'ArrowRight',87:'KeyW',83:'KeyS',65:'KeyA',68:'KeyD',13:'Enter',32:'Space',27:'Escape'};
+function normKey(e){
+  if(e.code&&e.code!=='Unidentified')return e.code;
+  const k=e.key;
+  if(k){
+    if(k==='Up')return 'ArrowUp';if(k==='Down')return 'ArrowDown';if(k==='Left')return 'ArrowLeft';if(k==='Right')return 'ArrowRight';
+    if(k===' ')return 'Space';if(k==='Esc')return 'Escape';
+    if(k.length===1){const u=k.toUpperCase();if(u>='A'&&u<='Z')return 'Key'+u;}
+    return k;
+  }
+  return KEYCODE_MAP[e.keyCode||e.which]||('Key'+(e.keyCode||0));
+}
+const isMoveKey=nk=>nk==='ArrowUp'||nk==='ArrowDown'||nk==='ArrowLeft'||nk==='ArrowRight'||nk==='KeyW'||nk==='KeyA'||nk==='KeyS'||nk==='KeyD'||nk==='Enter'||nk==='Space';
 addEventListener('keydown',e=>{
-  if(el.modal.classList.contains('open'))return;
-  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
-  keys[e.code]=true;activity();
+  const nk=normKey(e);
+  const modalOpen=el.modal.classList.contains('open');
+  if(!modalOpen&&(nk==='ArrowUp'||nk==='ArrowDown'||nk==='ArrowLeft'||nk==='ArrowRight'||nk==='Space'))e.preventDefault();
+  if(!modalOpen)keys[nk]=true;
+  activity();
   initAudio();
+  // Пульт: любая кнопка движения/ОК прерывает авто-прогулку
+  try{if(started&&autoMode&&!modalOpen&&isMoveKey(nk))setAuto(false);}catch(err){}
 });
-addEventListener('keyup',e=>{keys[e.code]=false;});
+addEventListener('keyup',e=>{keys[normKey(e)]=false;});
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false;});
 function keyVector(){
   let x=0,z=0;
   if(keys.KeyW||keys.ArrowUp)z+=1;
   if(keys.KeyS||keys.ArrowDown)z-=1;
-  if(keys.KeyA||keys.ArrowLeft)x-=1;
-  if(keys.KeyD||keys.ArrowRight)x+=1;
+  if(keys.KeyA)x-=1;
+  if(keys.KeyD)x+=1;
   return [x,z];
 }
 let joyId=null,joyBase=null,joyVec=[0,0],lookId=null,lookLast=null;
@@ -2968,7 +2987,14 @@ function loop(now){
   }
   if(!autoMode&&now-lastActivity>CFG.idle*1000)setAuto(true);
   if(autoMode){updateAutoWalk(dt);reqWake();startNoSleep();}
-  else updateManual(dt,mvx,mvz);
+  else{
+    // Пульт/клавиатура: стрелки влево/вправо поворачивают камеру
+    if(!el.modal.classList.contains('open')){
+      if(keys.ArrowLeft)player.yaw+=dt*2.0;
+      if(keys.ArrowRight)player.yaw-=dt*2.0;
+    }
+    updateManual(dt,mvx,mvz);
+  }
   if(autoMode)collidePlayerCars();
   camera.position.set(player.x,EYE+Math.sin(player.bob)*0.045,player.z);
   camera.rotation.set(player.pitch,player.yaw,0);
@@ -3042,7 +3068,7 @@ function boot(){
   if(bootList.length){requestAnimationFrame(boot);return;}
   bootDone=true;
   window.__xmasBooted=true;
-  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v15';
+  el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · v16';
   el.loader.classList.add('wait');
   if(pendingStart)startGame();
 }
