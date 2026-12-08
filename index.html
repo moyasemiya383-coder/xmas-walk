@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v33';
+const GAME_VERSION='v34';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -195,7 +195,7 @@ try{
 }
 // ВАЖНО: setPixelRatio сам по себе буфер не меняет — обязателен setSize следом,
 // иначе ползунок разрешения не действует до случайного resize окна
-const applyRes=()=>{renderer.setPixelRatio((window.devicePixelRatio||1)*(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)]??100)/100);renderer.setSize(innerWidth,innerHeight);};
+const applyRes=()=>{renderer.setPixelRatio((window.devicePixelRatio||1)*(nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100))/100);renderer.setSize(innerWidth,innerHeight);};
 applyRes();
 renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -3242,9 +3242,11 @@ document.querySelectorAll('input[type=range]').forEach(r=>{
 applySettings();
 
 // ═══════════════════ MAIN LOOP ═══════════════════
-let last=performance.now(),fpsFrames=0,fpsTime=0,fpsAvg=60; // автонастройки производительности удалены — всё регулируется вручную в настройках
+let last=performance.now(),fpsFrames=0,fpsTime=0,fpsAvg=60,jsAvg=8,lastCalls=0,lastTris=0; // телеметрия кадра: JS-мс, draw calls, треугольники
+let chunkScanT=0,lastCellX=1e9,lastCellZ=1e9; // сканы чанков — не каждый кадр, а при смене ячейки или раз в 250 мс // автонастройки производительности удалены — всё регулируется вручную в настройках
 function loop(now){
   requestAnimationFrame(loop);
+  const frameT0=performance.now(); // отдельная метка: rAF-время может отставать на секунды-политивс
   const dt=clamp((now-last)/1000,0.001,0.05);
   last=now;
   const [kx,kz]=keyVector();
@@ -3295,19 +3297,22 @@ function loop(now){
   if(autoMode)collidePlayerCars();
   camera.position.set(player.x,EYE+Math.sin(player.bob)*0.045,player.z);
   camera.rotation.set(player.pitch,player.yaw,0);
-  updateChunks(player.x,player.z,2);
-  updateFarLights(player.x,player.z,3);
+  const ncx=Math.floor(player.x/CELL),ncz=Math.floor(player.z/CELL);
+  if(ncx!==lastCellX||ncz!==lastCellZ||now-chunkScanT>250){chunkScanT=now;lastCellX=ncx;lastCellZ=ncz;updateChunks(player.x,player.z,2);updateFarLights(player.x,player.z,3);}
   updatePeds(dt);
   updateCars(dt);
   updateSnow(dt,now*0.001);
   updateDynLights(dt);
   skyGroup.position.set(player.x,0,player.z);
   renderer.render(scene,camera);
+  const jsMs=performance.now()-frameT0; // работа JS за кадр (до отдачи команд GPU)
+  jsAvg=jsAvg*0.92+jsMs*0.08;
+  lastCalls=renderer.info.render.calls;lastTris=renderer.info.render.triangles;
   fpsFrames++;fpsTime+=dt;
   if(fpsTime>=0.5){
     const f=fpsFrames/fpsTime;
     fpsAvg=fpsAvg*0.6+f*0.4;
-    if(CFG.fps)el.fpsHud.textContent='FPS: '+Math.round(f);
+    if(CFG.fps)el.fpsHud.textContent='FPS: '+Math.round(f)+' · JS '+Math.round(jsAvg*10)/10+'мс · '+lastCalls+' calls · '+Math.round(lastTris/1000)+'k tris';
     fpsFrames=0;fpsTime=0;
   }
 }
