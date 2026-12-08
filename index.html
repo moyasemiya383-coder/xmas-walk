@@ -16,7 +16,7 @@
   #topright{position:fixed;top:14px;right:14px;display:flex;gap:10px;z-index:11;transition:opacity .3s;}
   #helpBubble{position:fixed;top:74px;right:14px;background:rgba(10,6,18,.92);border:1px solid rgba(255,210,122,.35);color:var(--ui);padding:10px 14px;border-radius:12px;max-width:320px;font-size:13px;line-height:1.4;opacity:0;transform:translateY(-6px);transition:opacity .3s,transform .3s;pointer-events:none;z-index:12;}
   #helpBubble.show{opacity:1;transform:translateY(0);}
-  #focusCatch{position:fixed;top:0;left:0;width:2px;height:2px;opacity:0;pointer-events:none;outline:none;}
+  #focusCatch{position:fixed;top:0;left:0;width:2px;height:2px;opacity:0;pointer-events:none;outline:none;border:0;padding:0;margin:0;background:transparent;caret-color:transparent;color:transparent;font-size:1px;}
   #modal{position:fixed;inset:0;background:rgba(5,2,10,.8);display:none;align-items:center;justify-content:center;z-index:20;backdrop-filter:blur(8px);touch-action:auto;}
   #modal.open{display:flex;}
   .panel{background:linear-gradient(180deg,#1a1028,#0d0718);border:1px solid rgba(255,210,122,.3);border-radius:16px;padding:18px 20px;width:min(92vw,400px);max-height:86vh;overflow-y:auto;touch-action:pan-y;color:var(--ui);box-shadow:0 20px 60px rgba(0,0,0,.6);}
@@ -74,7 +74,7 @@
   </div>
 </div>
 <div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v27</div><div class="bar"><div id="prog"></div></div></div>
-<div id="focusCatch" tabindex="0"></div>
+<input id="focusCatch" type="text" readonly inputmode="none" autocomplete="off" aria-hidden="true" tabindex="0">
 
 <script>
 (function(){
@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v30';
+const GAME_VERSION='v31';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -2911,8 +2911,13 @@ function normKey(e){
 const isMoveKey=nk=>nk==='ArrowUp'||nk==='ArrowDown'||nk==='ArrowLeft'||nk==='ArrowRight'||nk==='KeyW'||nk==='KeyA'||nk==='KeyS'||nk==='KeyD'||nk==='Enter'||nk==='Space';
 const KEY_TO_KC={ArrowUp:38,ArrowDown:40,ArrowLeft:37,ArrowRight:39,KeyW:87,KeyS:83,KeyA:65,KeyD:68};
 const rawKeys={}; // резервный канал: состояние клавиш по keyCode — для пультов, где e.code/e.key не доходят
+const downAt={},downAtKC={}; // время последнего keydown — авто-отпуск залипших клавиш (пульты без keyup)
 let walkPulse=0,walkPulseUntil=0,turnPulse=0,turnPulseUntil=0,diagTimer=0,helpHTMLSaved=null;
-const down=n=>!!(keys[n]||rawKeys[KEY_TO_KC[n]]);
+// Пульты ТВ-боксов часто НЕ шлют keyup — без авто-отпуска персонаж уходил бы в бесконечную ходьбу.
+// Клавиша считается зажатой, только если keydown был недавно (авто-повтор клавиатуры обновляет метку).
+const KEY_STALE=1200;
+const fresh=(m,t)=>!!(m&&t&&performance.now()-t<KEY_STALE);
+const down=n=>!!((keys[n]&&fresh(downAt[n],keys[n]))||(rawKeys[KEY_TO_KC[n]]&&fresh(downAtKC[KEY_TO_KC[n]],rawKeys[KEY_TO_KC[n]])));
 // Ловушка фокуса: некоторые ТВ-браузеры глотают стрелки, когда фокус на body —
 // держим фокус на focusable-элементе, тогда клавиши гарантированно доходят до страницы
 const focusCatch=document.getElementById('focusCatch');
@@ -2921,11 +2926,11 @@ const refocusGame=()=>{try{if(focusCatch&&document.activeElement!==focusCatch)fo
 addEventListener('keydown',e=>{
   const nk=normKey(e);
   const kc=e.keyCode||e.which;
-  if(kc)rawKeys[kc]=true;
+  if(kc){rawKeys[kc]=true;downAtKC[kc]=performance.now();}
   const modalOpen=el.modal.classList.contains('open');
   if(!modalOpen&&(nk==='ArrowUp'||nk==='ArrowDown'||nk==='ArrowLeft'||nk==='ArrowRight'||nk==='Space'))e.preventDefault();
   if(!modalOpen){
-    keys[nk]=true;
+    keys[nk]=true;downAt[nk]=performance.now();
     refocusGame();
     // Пульт: одно нажатие = один шаг/поворот, даже если keyup приходит мгновенно
     if(!e.repeat){
