@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v42';
+const GAME_VERSION='v43';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -177,12 +177,13 @@ if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
 if(CFG.pedN===undefined)CFG.pedN=100;
 // Плотность авто и ИИ авто управляемых ползунков больше не имеют — всегда максимум (см. CAR_CAP и AI_CAR[2])
 const RES_PCTS=[25,33,50,75,100]; // по возрастанию: вправо = выше разрешение
-// v42: компенсация размера глоу-точек. gl_PointSize задаётся в ПИКСЕЛЯХ буфера, поэтому на низком
+// v42/v43: компенсация размера глоу-точек. gl_PointSize задаётся в ПИКСЕЛЯХ буфера, поэтому на низком
 // разрешении та же точка накрывает бОльшую относительную площадь экрана и после растяжения буфера
 // выглядит крупным мягким пятном света. Чтобы этот вид был одинаковым на ЛЮБОМ разрешении,
-// размер точек умножается на k = разрешение%/50: 100% -> x2 (как на 50% раньше), 75% -> x1.5,
-// <=50% -> x1 (без изменений — там и так крупно). Фаллофф (1-d)^2 не трогаем — апскейл его не меняет.
-function glowKVal(){return clamp(nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100)/50,1,2);}
+// размер точек умножается на k = разрешение%/12.5 (v43: база ужата в 4 раза — «крупнее раза 4»):
+// 100% -> x8, 75% -> x6, 50% -> x4, 33% -> ~x2.6, 25% -> x2. Фаллофф (1-d)^2 не трогаем —
+// апскейл его не меняет. Драйвер может дополнительно зажать размер своим ALIASED_POINT_SIZE_RANGE.
+function glowKVal(){return clamp(nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100)/12.5,1,8);}
 var GLOW_K_MATS=[]; // глоу-материалы регистрируются здесь при создании; обновляются из applyRes
 function updateGlowK(){if(!GLOW_K_MATS)return;const k=glowKVal();for(const m of GLOW_K_MATS)m.uniforms.uGlowK.value=k;}
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
