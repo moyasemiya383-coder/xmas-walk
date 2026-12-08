@@ -54,7 +54,7 @@
 <div id="fpsHud">FPS: --</div>
 <div id="modal">
   <div class="panel">
-    <h2 id="setVerH2">Настройки · v23</h2>
+    <h2 id="setVerH2">Настройки · v24</h2>
     <div class="row"><span>Снегопад</span><div class="switch" data-k="snow"></div></div>
     <div class="row"><span>Музыка</span><div class="switch" data-k="music"></div></div>
     <div class="row"><span>Громкость</span><input type="range" min="0" max="100" value="50" data-k="vol"/><span class="val" data-for="vol">50</span></div>
@@ -65,14 +65,15 @@
     <div class="row"><span>Разрешение буфера</span><input type="range" min="0" max="6" step="1" data-k="resIdx"/><span class="val" data-for="resIdx">100%</span></div>
     <div class="row"><span>Дальность прорисовки</span><input type="range" min="0" max="2" step="1" data-k="distIdx"/><span class="val" data-for="distIdx">Далеко</span></div>
     <div class="row"><span>Динамические света</span><input type="range" min="0" max="12" step="2" data-k="lightN"/><span class="val" data-for="lightN">12</span></div>
-    <div class="row"><span>Снегопад</span><input type="range" min="0" max="2" step="1" data-k="snowIdx"/><span class="val" data-for="snowIdx">Много</span></div>
     <div class="row"><span>Пешеходы, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="pedN"/><span class="val" data-for="pedN">100%</span></div>
     <div class="row"><span>Плотность авто, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="carN"/><span class="val" data-for="carN">100%</span></div>
+    <div class="row"><span>ИИ пешеходов</span><input type="range" min="0" max="2" step="1" data-k="aiIdx"/><span class="val" data-for="aiIdx">Эконом</span></div>
+    <div class="row"><span>ИИ авто</span><input type="range" min="0" max="2" step="1" data-k="carAiIdx"/><span class="val" data-for="carAiIdx">Эконом</span></div>
     <div class="row"><span>Дальняя геометрия</span><div class="switch" data-k="farGeo"></div></div>
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v23</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v24</div><div class="bar"><div id="prog"></div></div></div>
 <div id="focusCatch" tabindex="0"></div>
 
 <script>
@@ -158,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v23';
+const GAME_VERSION='v24';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -167,13 +168,16 @@ else if(CFG.resVer!==2){CFG.resIdx=clamp(CFG.resIdx+2,0,6);CFG.resVer=2;}
 if(CFG.distIdx===undefined)CFG.distIdx=0;
 if(CFG.farGeo===undefined)CFG.farGeo=true;
 if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
-if(CFG.snowIdx===undefined)CFG.snowIdx=WEAK_DEV?1:0;
+// ИИ пешеходов/авто: 0=Полный, 1=Эконом, 2=Минимум (LOD дальности и частоты пересчёта)
+if(CFG.aiIdx===undefined)CFG.aiIdx=1;
+if(CFG.carAiIdx===undefined)CFG.carAiIdx=1;
 if(CFG.pedN===undefined)CFG.pedN=100;
 if(CFG.carN===undefined)CFG.carN=100;
 const RES_PCTS=[150,125,100,75,50,33,25];
 // Огни светят до линии видимости (граница тумана uOuter=far−24), за ней отсекаются вместе с контурами — экономия буфера
 const DIST_PRESETS=[{far:260,fog:0.020,R:3,farR:5},{far:190,fog:0.024,R:2,farR:4},{far:140,fog:0.030,R:1,farR:3}];
-const SNOW_PCTS=[1200,600,300];
+// Снегопад всегда на максимум (настройки снега убраны)
+const SNOW_MAX=1200;
 const saveCFG=()=>{try{localStorage.setItem(LS_KEY,JSON.stringify(CFG));}catch(e){}};
 
 // ═══════════════════ RENDERER / SCENE ═══════════════════
@@ -1562,6 +1566,11 @@ function makePed(rng,kid){
   return P;
 }
 const peds=[];
+// LOD ИИ пешеходов: far — радиус заморозки (дальше тумана, невидим — ИИ и анимация отключены),
+// near — внутри этого радиуса ИИ считается каждый кадр, между near и far — раз в thr кадра
+const AI_PED=[{far:0,near:0,thr:0},{far:78,near:30,thr:2},{far:55,near:20,thr:4}];
+// LOD ИИ авто: far — радиус упрощения (за ним машина просто едет по оси без проверок препятствий)
+const AI_CAR=[{far:0},{far:70},{far:50}];
 let PED_CAP=WEAK_DEV?60:130,CAR_CAP=WEAK_DEV?12:25;
 let PED_TARGET=PED_CAP,CAR_TARGET=CAR_CAP;
 function poiPick(rng){
@@ -1624,7 +1633,8 @@ function spawnPedGroup(){
     const along=axis==='z'?player.z:player.x;
     const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
     const side=att<3?pick([-1,1],rng):((axis==='z'?-Math.sign(fz):-Math.sign(fx))||1);
-    pos=along+side*rand(38,80);
+    const farLim=(AI_PED[clamp(nnz(CFG.aiIdx,1),0,2)].far||80)-2;
+    pos=along+side*rand(38,Math.max(40,Math.min(80,farLim)));
   }
     if(!pedSpawnVisible(axis==='z'?line:pos,axis==='z'?pos:line))break;
     axis=null;
@@ -1952,8 +1962,21 @@ function pedObstaclePush(p){
 }
 function updatePeds(dt){
   const now=performance.now();
+  // LOD ИИ: дальние пешеходы заморожены (они невидимы в тумане), средние — ИИ раз в N кадров
+  const AI=AI_PED[clamp(nnz(CFG.aiIdx,1),0,2)];
+  const far2=AI.far*AI.far,near2=AI.near*AI.near;
+  updatePeds.fr=(updatePeds.fr||0)+1;
+  const fr=updatePeds.fr;
   for(let i=peds.length-1;i>=0;i--){
     const p=peds[i];
+    {const g0=p.P.g.position,dx0=g0.x-player.x,dz0=g0.z-player.z;p.pd2=dx0*dx0+dz0*dz0;}
+    if(AI.far&&p.pd2>far2){
+      // заморожен: за радиусом ИИ, в тумане не виден; удаление (95 м) выполняем и для замороженных
+      if(p.pd2>9025){scene.remove(p.P.g);peds.splice(i,1);}
+      continue;
+    }
+    const doAI=!AI.thr||p.pd2<near2||(fr%AI.thr)===0;
+    if(doAI){
     p.safW=(p.safW||0)+dt;
     if(p.safW>3){
       const gs=p.P.g.position;
@@ -1997,6 +2020,7 @@ function updatePeds(dt){
         if(s){p.goal=s;p.stage='go';p.direct=false;}
       }
     }
+    } // doAI
     let adv=p.dir*p.speed*dt*(nnz(p.slow,1));
     if(p.back>0){p.back-=dt;adv=-p.dir*p.speed*0.6*dt;}
     if(p.goal&&p.stage==='stand'&&p.back<=0)adv=0;
@@ -2057,6 +2081,8 @@ function updatePeds(dt){
     const a=peds[i];
     for(let j=i+1;j<peds.length;j++){
       const b=peds[j];
+      // пара целиком за радиусом ИИ — толкаться незачем (там их не видно)
+      if(AI.far&&a.pd2>far2&&b.pd2>far2)continue;
       const ax=a.P.g.position.x,az=a.P.g.position.z,bx=b.P.g.position.x,bz=b.P.g.position.z;
       const dx=bx-ax,dz=bz-az;
       const d2=dx*dx+dz*dz;
@@ -2106,6 +2132,7 @@ function updatePeds(dt){
     const hx=c.axis==='x'?1.25:2.4,hz=c.axis==='x'?2.4:1.25;
     const cx0=c.g.position.x,cz0=c.g.position.z;
     for(const p of peds){
+      if(AI.far&&p.pd2>far2)continue; // далёкий пешеход не тормозит авто
       const dx=p.P.g.position.x-cx0,dz=p.P.g.position.z-cz0;
       if(Math.abs(dx)>hx||Math.abs(dz)>hz)continue;
       const ox=hx-Math.abs(dx),oz=hz-Math.abs(dz);
@@ -2276,6 +2303,9 @@ function planIntersections(){
 }
 function updateCars(dt){
   planIntersections();
+  // LOD ИИ авто: далёкие машины едут по прямой без сканирования пешеходов/машин/препятствий
+  const CAI=AI_CAR[clamp(nnz(CFG.carAiIdx,1),0,2)];
+  const cFar2=CAI.far*CAI.far;
   let _cg=0;while(cars.length<CAR_TARGET&&_cg++<2){
     const c={g:buildCarMesh(Math.random),id:++carSeq};
     scene.add(c.g);
@@ -2284,6 +2314,17 @@ function updateCars(dt){
   }
   for(const c of cars){
     const cx0=c.g.position.x,cz0=c.g.position.z;
+    if(CAI.far){
+      const cdx=cx0-player.x,cdz=cz0-player.z;
+      if(cdx*cdx+cdz*cdz>cFar2){
+        c.v=c.speed;
+        c.pos+=c.dir*c.v*dt;
+        if(c.axis==='x')c.g.position.set(c.k*CELL+22+c.lane,0,c.pos);
+        else c.g.position.set(c.pos,0,c.k*CELL+22+c.lane);
+        if(Math.abs(c.pos-player[c.axis==='x'?'z':'x'])>115){respawnCar(c,false);continue;}
+        continue;
+      }
+    }
     let aPed=Infinity,aCar=Infinity,aRoad=Infinity,perpBlock=false,touch=false;
     const bhx=c.axis==='x'?1.25:2.4,bhz=c.axis==='x'?2.4:1.25;
     for(const p of peds){
@@ -2391,7 +2432,7 @@ function updateCars(dt){
 }
 
 // ═══════════════════ SNOW / SKY / DYNAMIC LIGHTS ═══════════════════
-const SNOW_N=WEAK_DEV?600:1200;
+const SNOW_N=SNOW_MAX;
 const snowGeo=new THREE.BufferGeometry();
 const snowPos=new Float32Array(SNOW_N*3), snowVel=new Float32Array(SNOW_N);
 for(let i=0;i<SNOW_N;i++){
@@ -2998,19 +3039,19 @@ function applySettings(){
     lastFarGeo=CFG.farGeo;
     for(const key of [...farLights.keys()])dropFarLights(key);
   }
-  const sn=snowOn?(SNOW_PCTS[clamp(nnz(CFG.snowIdx,0),0,2)]??1200):0;
-  snowGeo.setDrawRange(0,sn);
+  snowGeo.setDrawRange(0,snowOn?SNOW_MAX:0);
   const setLabel=(k,txt)=>{const v=document.querySelector('.val[data-for="'+k+'"]');if(v)v.textContent=txt;};
   setLabel('resIdx',RES_PCTS[clamp(nnz(CFG.resIdx,2),0,6)]+'%');
   setLabel('distIdx',['Далеко','Средне','Близко'][clamp(nnz(CFG.distIdx,0),0,2)]);
-  setLabel('snowIdx',['Много','Средне','Мало'][clamp(nnz(CFG.snowIdx,0),0,2)]);
+  setLabel('aiIdx',['Полный','Эконом','Минимум'][clamp(nnz(CFG.aiIdx,1),0,2)]);
+  setLabel('carAiIdx',['Полный','Эконом','Минимум'][clamp(nnz(CFG.carAiIdx,1),0,2)]);
   PED_CAP=clamp(Math.round((WEAK_DEV?60:130)*CFG.pedN/100),0,220);
   CAR_CAP=clamp(Math.round((WEAK_DEV?12:25)*CFG.carN/100),0,40);
   PED_TARGET=PED_CAP;CAR_TARGET=CAR_CAP;
   setLabel('pedN',CFG.pedN+'%');
   setLabel('carN',CFG.carN+'%');
   const syncInput=k=>{const r=document.querySelector('input[data-k="'+k+'"]');if(r&&+r.value!==CFG[k])r.value=CFG[k];};
-  syncInput('pedN');syncInput('carN');syncInput('resIdx');syncInput('snowIdx');syncInput('lightN');
+  syncInput('pedN');syncInput('carN');syncInput('resIdx');syncInput('lightN');syncInput('aiIdx');syncInput('carAiIdx');
 }
 document.querySelectorAll('.switch').forEach(sw=>{
   const k=sw.dataset.k;
