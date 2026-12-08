@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v38';
+const GAME_VERSION='v39';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -1993,6 +1993,9 @@ function pickGoalSpot(px,pz,exc){
   for(const e of ws){r-=e[1];if(r<=0)return e[0];}
   return ws[0][0];
 }
+// v39: остановка чуть раньше цели — не упираемся в объект (иначе отталкивание от
+// коллизии объекта дёргает пешехода у границы зоны)
+const PED_STAND_OFF=0.8;
 function goalUpdate(p,dt){
   const g=p.P.g.position;
   if(p.stage==='stand'){
@@ -2031,7 +2034,7 @@ function goalUpdate(p,dt){
   const dist=Math.hypot(dx,dz);
   if(!p.direct&&dist<18){p.direct=true;p.bestD=dist;p.bestT=0;}
   if(p.direct){
-    if(dist<p.goal.r||(p.atT>1&&dist<p.goal.r+4)||(p.noProgT>2&&dist<p.goal.r+6)||(p.creepT>2.5&&dist<p.goal.r+6)){
+    if(dist<p.goal.r+PED_STAND_OFF||(p.atT>1&&dist<p.goal.r+4)||(p.noProgT>2&&dist<p.goal.r+6)||(p.creepT>2.5&&dist<p.goal.r+6)){
       p.stage='stand';
       let crowd=0;
       for(const q of peds){
