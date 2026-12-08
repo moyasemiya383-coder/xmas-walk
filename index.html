@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v27';
+const GAME_VERSION='v28';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -370,7 +370,7 @@ function isPedZ(k,xs){
 }
 
 // ═══════════════════ BUILDER CONTEXT ═══════════════════
-function newB(){return {solid:[],emi:[],pool:[],fac:{},pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
+function newB(){return {solid:[],emi:[],pool:[],fac:{},wtex:{},pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
 // ёлки не должны перекрывать фонари: trees=[x,z,r] (радиус кроны), anchors=[x,y,z] (фонари y<5)
 function treeBlockedByLamps(B,x,z,rad){
   const rr=rad+0.9;
@@ -634,21 +634,26 @@ const SHOP_LIT=[0xffe2ae,0xffd894,0xfff0c8,0xcfe2ff,0xffe9c0];
 // Тайл = 4 окна × 2 этажа (8.4 × 6.0 м), 8 вариантов (цвет стены + рисунок засветки).
 // Корпус дома = ОДИН бокс с текстурой (было: стена + до ~120 боксов окон = ~2900 вершин;
 // стало: 24 вершины + emissive-карта для засветки). Здания одного варианта сливаются в 1 меш на чанк.
-const FACADE_TILE_W=8.4, FACADE_TILE_H=6.0;
-// 16 вариантов: 0–7 — окна на всех этажах; 8–15 — первый этаж ГЛУХОЙ (там витрины магазинов),
-// чтобы окна не торчали за стеклом витрин. Здания с витринами берут варианты 8–15.
+const FACADE_TILE_W=8.4, FACADE_TILE_H=6.0, FACADE_TILE_G=3.0; // тайл окон 4×2 этажа; цоколь 8.4×3
+// 8 вариантов оконных тайлов + к каждому глухая стеновая текстура для цоколя витринных домов
+// (цоколь — ОТДЕЛЬНЫЙ бокс, иначе «глухой ряд» в повторяющемся тайле давал бы окна через этаж)
 const FACADE_VARIANTS=(()=>{
   const litCols=WINDOW_LIT;
   const out=[];
-  for(let v=0;v<16;v++){
-    const rng=mulberry32(7717+(v%8)*131);
+  for(let v=0;v<8;v++){
+    const rng=mulberry32(7717+v*131);
     const wall=pick(WALL_COLORS,rng);
-    const groundWall=v>=8; // первый этаж без окон (витрины)
     const cv=document.createElement('canvas');cv.width=256;cv.height=192;
     const cx2=cv.getContext('2d');
     const le=document.createElement('canvas');le.width=256;le.height=192;
     const ex2=le.getContext('2d');
+    // глухая стена (цоколь витринных домов), тайл 8.4×3.0
+    const cw=document.createElement('canvas');cw.width=256;cw.height=96;
+    const wx2=cw.getContext('2d');
     const wh='#'+wall.toString(16).padStart(6,'0');
+    wx2.fillStyle=wh;wx2.fillRect(0,0,256,96);
+    wx2.fillStyle='rgba(0,0,0,0.16)';wx2.fillRect(0,80,256,16);   // тёмный плинтус
+    wx2.fillStyle='rgba(0,0,0,0.08)';wx2.fillRect(0,0,256,10);    // лёгкая тень сверху
     cx2.fillStyle=wh;cx2.fillRect(0,0,256,192);
     // лёгкая тень под каждым этажом
     cx2.fillStyle='rgba(0,0,0,0.10)';
@@ -656,7 +661,6 @@ const FACADE_VARIANTS=(()=>{
     ex2.fillStyle='#000';ex2.fillRect(0,0,256,192);
     for(let r=0;r<2;r++)for(let c=0;c<4;c++){
       const x0=c*64,y0=r*96;
-      if(groundWall&&r===1)continue; // нижний ряд — чистая стена под витрины
       const lit=rng()<0.74;
       cx2.fillStyle='#2a2420';cx2.fillRect(x0+8,y0+29,48,39);                    // рама
       cx2.fillStyle=lit?'#4a3a22':'#151b28';cx2.fillRect(x0+11,y0+32,42,33);     // стекло
@@ -670,32 +674,44 @@ const FACADE_VARIANTS=(()=>{
       }
     }
     const mk=cnv=>{const t=new THREE.CanvasTexture(cnv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;};
-    out.push({map:mk(cv),lit:mk(le)});
+    out.push({map:mk(cv),lit:mk(le),wall:mk(cw)});
   }
   return out;
 })();
 const FACADE_MATS=FACADE_VARIANTS.map(v=>new THREE.MeshLambertMaterial({map:v.map,emissive:0xffffff,emissiveMap:v.lit,emissiveIntensity:1.05}));
+const FACADE_WALL_MATS=FACADE_VARIANTS.map(v=>new THREE.MeshLambertMaterial({map:v.wall}));
 // Текстурированный корпус дома (только ближний слой; UV масштабируем по граням под реальные размеры)
-function pushFacade(B,v,cx,cy,cz,w,h,d){
-  if(!B.fac[v])B.fac[v]=[];
+function pushFacadeBox(B,v,list,cx,cy,cz,w,h,d,tileH){
+  if(!list[v])list[v]=[];
   const g=BOX.clone();
   const uv=g.attributes.uv;
   const su=[d/FACADE_TILE_W,d/FACADE_TILE_W,0.002,0.002,w/FACADE_TILE_W,w/FACADE_TILE_W];
-  const sv=[h/FACADE_TILE_H,h/FACADE_TILE_H,0.002,0.002,h/FACADE_TILE_H,h/FACADE_TILE_H];
+  const sv=[h/tileH,h/tileH,0.002,0.002,h/tileH,h/tileH];
   for(let f=0;f<6;f++)for(let k=0;k<4;k++){
     const i=f*4+k;
     uv.setXY(i,uv.getX(i)*su[f],uv.getY(i)*sv[f]);
   }
   _m4.compose(new THREE.Vector3(cx,cy,cz),YQ,_s3.set(w,h,d));
   g.applyMatrix4(_m4);
-  B.fac[v].push(g);
+  list[v].push(g);
+}
+// Корпус дома: обычный — один бокс с окнами; витринный — цоколь (глухая стена) + этажи с окнами,
+// иначе «глухой ряд» в повторяющемся тайле 4×2 давал бы окна через этаж
+function pushFacade(B,v,cx,cz,w,h,d,shops){
+  if(shops){
+    const h1=3, h2=h-h1;
+    pushFacadeBox(B,v,B.wtex,cx,h1/2,cz,w,h1,d,FACADE_TILE_G);      // цоколь 0..3 — глухая стена
+    pushFacadeBox(B,v,B.fac,cx,h1+h2/2,cz,w,h2,d,FACADE_TILE_H);    // этажи 3..H — окна
+  } else {
+    pushFacadeBox(B,v,B.fac,cx,h/2,cz,w,h,d,FACADE_TILE_H);
+  }
 }
 // Один многоэтажный дом с витринами, окнами и гирляндами
 function building(B,cx,cz,w,d,fl,rng,shops){
   const col=pick(WALL_COLORS,rng), FH=3.0, H=fl*FH;
-  const fv=(shops?8:0)+Math.floor(rng()*8); // с витринами — глухой первый этаж (варианты 8–15)
+  const fv=Math.floor(rng()*8);
   if(farMode)push(B.solid,BOX,col,cx,H/2,cz,0,w,H,d); // дальний слой — простой крашеный бокс, как раньше
-  else pushFacade(B,fv,cx,H/2,cz,w,H,d);              // ближний слой — один текстурированный бокс
+  else pushFacade(B,fv,cx,cz,w,H,d,shops);            // ближний слой — текстурированный корпус (цоколь отдельно у витринных)
   push(B.solid,BOX,col,cx,H+0.18,cz,0,w+0.5,0.5,d+0.5);
   push(B.solid,BOX,SNOW_TOP,cx,H+0.48,cz,0,w+0.3,0.14,d+0.3);
   if(rng()<0.4) push(B.solid,BOX,0x5a4a44,cx+w*0.2,H+0.9,cz-d*0.15,0,0.9,1.6,0.9);
@@ -1386,6 +1402,7 @@ function buildChunk(ix,iz){
   const addStatic=(g,mat)=>{const m=new THREE.Mesh(g,mat);m.matrixAutoUpdate=false;m.updateMatrix();chunkGroup.add(m);entry.meshes.push(m);return m;};
   if(B.solid.length)addStatic(mergeGeos(B.solid),MAT_SOLID);
   for(const fv in B.fac){if(B.fac[fv].length)addStatic(mergeGeos(B.fac[fv]),FACADE_MATS[+fv]);}
+  for(const fv in B.wtex){if(B.wtex[fv].length)addStatic(mergeGeos(B.wtex[fv]),FACADE_WALL_MATS[+fv]);}
   if(B.emi.length)addStatic(mergeGeos(B.emi),MAT_EMISSIVE);
   if(B.pool.length)addStatic(mergeGeos(B.pool),MAT_POOL);
   if(B.pp.length){
