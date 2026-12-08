@@ -54,7 +54,7 @@
 <div id="fpsHud">FPS: --</div>
 <div id="modal">
   <div class="panel">
-    <h2 id="setVerH2">Настройки · v26</h2>
+    <h2 id="setVerH2">Настройки · v27</h2>
     <div class="row"><span>Снегопад</span><div class="switch" data-k="snow"></div></div>
     <div class="row"><span>Музыка</span><div class="switch" data-k="music"></div></div>
     <div class="row"><span>Громкость</span><input type="range" min="0" max="100" value="50" data-k="vol"/><span class="val" data-for="vol">50</span></div>
@@ -73,7 +73,7 @@
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v26</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v27</div><div class="bar"><div id="prog"></div></div></div>
 <div id="focusCatch" tabindex="0"></div>
 
 <script>
@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v26';
+const GAME_VERSION='v27';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -743,9 +743,10 @@ function building(B,cx,cz,w,d,fl,rng,shops){
         else pushE(B.solid,BOX,ac,px+Math.sign(off)*0.55,2.92,pz,0,0,off>0?-0.35:0.35,1.2,0.1,2.6);
         // вывеска
         const sc=pick([0xff6a5a,0x5ad0ff,0xffd25a,0x7aff9a,0xff8ae0],rng);
-        if(ax==='z') push(B.emi,BOX,sc,px,3.75,pz+Math.sign(off)*0.05,0,2.3,0.55,0.1);
-        else push(B.emi,BOX,sc,px+Math.sign(off)*0.05,3.75,pz,0,0.1,0.55,2.3);
-        pt(B,px,3.9,pz+(ax==='z'?Math.sign(off)*0.25:0),sc,1.5);
+        // плашка-вывеска сразу над козырьком (2.92), ниже окон 2-го этажа (они с ~3.9)
+        if(ax==='z') push(B.emi,BOX,sc,px,3.32,pz+Math.sign(off)*0.05,0,2.3,0.55,0.1);
+        else push(B.emi,BOX,sc,px+Math.sign(off)*0.05,3.32,pz,0,0.1,0.55,2.3);
+        pt(B,px,3.55,pz+(ax==='z'?Math.sign(off)*0.25:0),sc,1.5);
         anchor(B,px,2.2,pz);
       }
     }
