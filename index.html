@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v35';
+const GAME_VERSION='v36';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -2141,11 +2141,21 @@ function updatePeds(dt){
   // LOD ИИ: дальние пешеходы заморожены (они невидимы в тумане), средние — ИИ раз в N кадров
   const AI=AI_PED[pedAiLvl()];
   const far2=AI.far*AI.far,near2=AI.near*AI.near;
+  // v36: радиус туманного отсечения рендера — за ~95% плотности тумана пешеход неразличим,
+  // но продолжал стоить draw calls и обход матриц; visible=false отключает и то и другое
+  const cr=Math.min(90,Math.max(55,1.73/scene.fog.density)),cr2=cr*cr;
   updatePeds.fr=(updatePeds.fr||0)+1;
   const fr=updatePeds.fr;
   for(let i=peds.length-1;i>=0;i--){
     const p=peds[i];
     {const g0=p.P.g.position,dx0=g0.x-player.x,dz0=g0.z-player.z;p.pd2=dx0*dx0+dz0*dz0;}
+    {
+      const vis=p.pd2<cr2;
+      if(p.P.g.visible!==vis)p.P.g.visible=vis;
+      if(vis&&p.pd2>1225){ // LOD деталей: дальше 35 м мелочь (хвост/косичка/шарф/нимб) не рисуем
+        if(!p.lodFar){p.lodFar=1;if(p.P.pony)p.P.pony.visible=false;if(p.P.braidH)p.P.braidH.visible=false;if(p.P.scarfM)p.P.scarfM.visible=false;if(p.P.halo)p.P.halo.visible=false;}
+      }else if(vis&&p.lodFar){p.lodFar=0;if(p.P.pony)p.P.pony.visible=true;if(p.P.braidH)p.P.braidH.visible=true;if(p.P.scarfM)p.P.scarfM.visible=true;if(p.P.halo)p.P.halo.visible=true;}
+    }
     if(AI.far&&p.pd2>far2){
       // заморожен: за радиусом ИИ, в тумане не виден; удаление (95 м) выполняем и для замороженных
       if(p.pd2>9025){scene.remove(p.P.g);peds.splice(i,1);}
@@ -2376,12 +2386,43 @@ function buildCarMesh(rng){
   S(BOX,0x3a3a44,-0.92,1.42,0.85,0.14,0.1,0.06);
   if(solid.length)g.add(new THREE.Mesh(mergeGeos(solid),MAT_SOLID));
   if(emi.length)g.add(new THREE.Mesh(mergeGeos(emi),MAT_EMISSIVE));
-  const hg=new THREE.BufferGeometry();
-  hg.setAttribute('position',new THREE.Float32BufferAttribute([-0.6,0.8,2.3, 0.6,0.8,2.3],3));
-  hg.setAttribute('pcolor',new THREE.Float32BufferAttribute([1,0.95,0.8, 1,0.95,0.8],6));
-  hg.setAttribute('size',new THREE.Float32BufferAttribute([2.2,2.2],2));
-  g.add(new THREE.Points(hg,MAT_SKY_PTS));
+  // свечение фар перенесено в общий CAR_GLOW (v36) — 1 call на все машины вместо 1 на машину
   return g;
+}
+// v36: свечение фар всех машин — один общий Points (обновляемые вершины) вместо отдельного
+// на каждую машину: минус до 24 draw calls и минус 25 объектов в обходе матриц
+const CAR_GLOW_MAX=40;
+let carGlowPts=null;
+function ensureCarGlow(){
+  if(carGlowPts)return;
+  const n=CAR_GLOW_MAX*2;
+  const pos=new Float32Array(n*3),pc=new Float32Array(n*6),sz=new Float32Array(n*2);
+  for(let i=0;i<n;i++){pc[i*6]=1;pc[i*6+1]=0.95;pc[i*6+2]=0.8;pc[i*6+3]=1;pc[i*6+4]=0.95;pc[i*6+5]=0.8;sz[i*2]=2.2;sz[i*2+1]=2.2;}
+  const hg=new THREE.BufferGeometry();
+  hg.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  hg.setAttribute('pcolor',new THREE.BufferAttribute(pc,6));
+  hg.setAttribute('size',new THREE.BufferAttribute(sz,2));
+  hg.boundingSphere=new THREE.Sphere(new THREE.Vector3(),1e6);
+  carGlowPts=new THREE.Points(hg,MAT_SKY_PTS);
+  carGlowPts.frustumCulled=false;
+  scene.add(carGlowPts);
+}
+function updateCarGlow(){
+  ensureCarGlow();
+  const pa=carGlowPts.geometry.attributes.position;const arr=pa.array;
+  let n=0;
+  for(const c of cars){
+    if(!c.g.visible)continue;
+    if(n>=CAR_GLOW_MAX)break;
+    const p0=c.g.position,ry=c.g.rotation.y,cs=Math.cos(ry),sn=Math.sin(ry);
+    const o=n*6;
+    // локальные (-0.6,0.8,2.3) и (0.6,0.8,2.3) -> мир: x'=x·cos+z·sin, z'=-x·sin+z·cos
+    arr[o]=p0.x-0.6*cs+2.3*sn; arr[o+1]=0.8; arr[o+2]=p0.z+0.6*sn+2.3*cs;
+    arr[o+3]=p0.x+0.6*cs+2.3*sn; arr[o+4]=0.8; arr[o+5]=p0.z-0.6*sn+2.3*cs;
+    n++;
+  }
+  carGlowPts.geometry.setDrawRange(0,n*2);
+  pa.needsUpdate=true;
 }
 function isRoadSeg(axis,k,seg){
   if(axis==='x'?isPedX(k,seg):isPedZ(k,seg))return false;
@@ -2494,7 +2535,14 @@ function updateCars(dt){
     respawnCar(c,false);
     cars.push(c);
   }
+  // v36: туманное отсечение рендера машин (на 5 м дальше пешеходов — фары читаются в тумане дальше)
+  const crC=Math.min(95,Math.max(60,1.73/scene.fog.density)),cr2C=crC*crC;
   for(const c of cars){
+    {
+      const cdx0=c.g.position.x-player.x,cdz0=c.g.position.z-player.z;
+      const vis=(cdx0*cdx0+cdz0*cdz0)<cr2C;
+      if(c.g.visible!==vis)c.g.visible=vis;
+    }
     const cx0=c.g.position.x,cz0=c.g.position.z;
     if(CAI.far){
       const cdx=cx0-player.x,cdz=cz0-player.z;
@@ -3334,6 +3382,7 @@ function loop(now){
   if(ncx!==lastCellX||ncz!==lastCellZ||now-chunkScanT>250){chunkScanT=now;lastCellX=ncx;lastCellZ=ncz;updateChunks(player.x,player.z,2);updateFarLights(player.x,player.z,3);}
   updatePeds(dt);
   updateCars(dt);
+  updateCarGlow();
   updateSnow(dt,now*0.001);
   updateDynLights(dt);
   skyGroup.position.set(player.x,0,player.z);
