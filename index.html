@@ -54,7 +54,7 @@
 <div id="fpsHud">FPS: --</div>
 <div id="modal">
   <div class="panel">
-    <h2 id="setVerH2">Настройки · v24</h2>
+    <h2 id="setVerH2">Настройки · v25</h2>
     <div class="row"><span>Снегопад</span><div class="switch" data-k="snow"></div></div>
     <div class="row"><span>Музыка</span><div class="switch" data-k="music"></div></div>
     <div class="row"><span>Громкость</span><input type="range" min="0" max="100" value="50" data-k="vol"/><span class="val" data-for="vol">50</span></div>
@@ -73,7 +73,7 @@
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v24</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни… v25</div><div class="bar"><div id="prog"></div></div></div>
 <div id="focusCatch" tabindex="0"></div>
 
 <script>
@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v24';
+const GAME_VERSION='v25';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -368,7 +368,7 @@ function isPedZ(k,xs){
 }
 
 // ═══════════════════ BUILDER CONTEXT ═══════════════════
-function newB(){return {solid:[],emi:[],pool:[],pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
+function newB(){return {solid:[],emi:[],pool:[],fac:{},pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
 // ёлки не должны перекрывать фонари: trees=[x,z,r] (радиус кроны), anchors=[x,y,z] (фонари y<5)
 function treeBlockedByLamps(B,x,z,rad){
   const rr=rad+0.9;
@@ -628,10 +628,68 @@ function pushE(list,geo,color,x,y,z,ex,ey,ez,sx,sy,sz){
 const WINDOW_LIT=[0xffe2ae,0xffd894,0xfff0c8,0xcfe2ff,0xffd8d0];
 const SHOP_LIT=[0xffe2ae,0xffd894,0xfff0c8,0xcfe2ff,0xffe9c0];
 
+// ═══ ФАСАДНЫЕ ТЕКСТУРЫ: окна выпечены в текстуру вместо сотен боксов ═══
+// Тайл = 4 окна × 2 этажа (8.4 × 6.0 м), 8 вариантов (цвет стены + рисунок засветки).
+// Корпус дома = ОДИН бокс с текстурой (было: стена + до ~120 боксов окон = ~2900 вершин;
+// стало: 24 вершины + emissive-карта для засветки). Здания одного варианта сливаются в 1 меш на чанк.
+const FACADE_TILE_W=8.4, FACADE_TILE_H=6.0;
+const FACADE_VARIANTS=(()=>{
+  const litCols=WINDOW_LIT;
+  const out=[];
+  for(let v=0;v<8;v++){
+    const rng=mulberry32(7717+v*131);
+    const wall=pick(WALL_COLORS,rng);
+    const cv=document.createElement('canvas');cv.width=256;cv.height=192;
+    const cx2=cv.getContext('2d');
+    const le=document.createElement('canvas');le.width=256;le.height=192;
+    const ex2=le.getContext('2d');
+    const wh='#'+wall.toString(16).padStart(6,'0');
+    cx2.fillStyle=wh;cx2.fillRect(0,0,256,192);
+    // лёгкая тень под каждым этажом
+    cx2.fillStyle='rgba(0,0,0,0.10)';
+    for(let r=0;r<2;r++)cx2.fillRect(0,r*96+88,256,8);
+    ex2.fillStyle='#000';ex2.fillRect(0,0,256,192);
+    for(let r=0;r<2;r++)for(let c=0;c<4;c++){
+      const x0=c*64,y0=r*96;
+      const lit=rng()<0.74;
+      cx2.fillStyle='#2a2420';cx2.fillRect(x0+8,y0+29,48,39);                    // рама
+      cx2.fillStyle=lit?'#4a3a22':'#151b28';cx2.fillRect(x0+11,y0+32,42,33);     // стекло
+      cx2.fillStyle='#2a2420';cx2.fillRect(x0+30,y0+32,4,33);cx2.fillRect(x0+11,y0+46,42,3); // переплёт
+      if(lit){
+        const wc=pick(litCols,rng);
+        ex2.fillStyle='#'+wc.toString(16).padStart(6,'0');
+        ex2.fillRect(x0+11,y0+32,42,33);
+        ex2.fillStyle='rgba(255,255,255,0.35)';
+        ex2.fillRect(x0+11,y0+32,42,10);                                         // блик сверху
+      }
+    }
+    const mk=cnv=>{const t=new THREE.CanvasTexture(cnv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;};
+    out.push({map:mk(cv),lit:mk(le)});
+  }
+  return out;
+})();
+const FACADE_MATS=FACADE_VARIANTS.map(v=>new THREE.MeshLambertMaterial({map:v.map,emissive:0xffffff,emissiveMap:v.lit,emissiveIntensity:1.05}));
+// Текстурированный корпус дома (только ближний слой; UV масштабируем по граням под реальные размеры)
+function pushFacade(B,v,cx,cy,cz,w,h,d){
+  if(!B.fac[v])B.fac[v]=[];
+  const g=BOX.clone();
+  const uv=g.attributes.uv;
+  const su=[d/FACADE_TILE_W,d/FACADE_TILE_W,0.002,0.002,w/FACADE_TILE_W,w/FACADE_TILE_W];
+  const sv=[h/FACADE_TILE_H,h/FACADE_TILE_H,0.002,0.002,h/FACADE_TILE_H,h/FACADE_TILE_H];
+  for(let f=0;f<6;f++)for(let k=0;k<4;k++){
+    const i=f*4+k;
+    uv.setXY(i,uv.getX(i)*su[f],uv.getY(i)*sv[f]);
+  }
+  _m4.compose(new THREE.Vector3(cx,cy,cz),YQ,_s3.set(w,h,d));
+  g.applyMatrix4(_m4);
+  B.fac[v].push(g);
+}
 // Один многоэтажный дом с витринами, окнами и гирляндами
 function building(B,cx,cz,w,d,fl,rng,shops){
   const col=pick(WALL_COLORS,rng), FH=3.0, H=fl*FH;
-  push(B.solid,BOX,col,cx,H/2,cz,0,w,H,d);
+  const fv=Math.floor(rng()*FACADE_VARIANTS.length);
+  if(farMode)push(B.solid,BOX,col,cx,H/2,cz,0,w,H,d); // дальний слой — простой крашеный бокс, как раньше
+  else pushFacade(B,fv,cx,H/2,cz,w,H,d);              // ближний слой — один текстурированный бокс
   push(B.solid,BOX,col,cx,H+0.18,cz,0,w+0.5,0.5,d+0.5);
   push(B.solid,BOX,SNOW_TOP,cx,H+0.48,cz,0,w+0.3,0.14,d+0.3);
   if(rng()<0.4) push(B.solid,BOX,0x5a4a44,cx+w*0.2,H+0.9,cz-d*0.15,0,0.9,1.6,0.9);
@@ -641,7 +699,8 @@ function building(B,cx,cz,w,d,fl,rng,shops){
   garland(B,cx-w/2,hy,cz+d/2,cx+w/2,hy,cz+d/2,0.15,0.85,rng,FEST);
   garland(B,cx-w/2,hy,cz-d/2,cx-w/2,hy,cz+d/2,0.15,0.85,rng,FEST);
   garland(B,cx+w/2,hy,cz-d/2,cx+w/2,hy,cz+d/2,0.15,0.85,rng,FEST);
-  // окна по этажам
+  // окна по этажам — сама геометрия выпечена в фасадную текстуру (см. FACADE_VARIANTS);
+  // остаются только редкие glow-точки (искра) и якоря динамических света
   const faces=[[w,'z',d],[w,'z',-d],[d,'x',w],[d,'x',-w]];
   for(let f=1;f<fl;f++){
     const wy=f*FH+1.9;
@@ -652,12 +711,7 @@ function building(B,cx,cz,w,d,fl,rng,shops){
         const t=(c+0.5)/cols-0.5;
         const px=ax==='z'?cx+t*len:cx+off/2+Math.sign(off)*0.035;
         const pz=ax==='z'?cz+off/2+Math.sign(off)*0.035:cz+t*len;
-        const lit=rng()<0.74;
-        const wcol=lit?pick(WINDOW_LIT,rng):0x151b28;
-        const list=lit?B.emi:B.solid;
-        if(ax==='z') push(list,BOX,wcol,px,wy,pz,0,1.15,1.5,0.06);
-        else push(list,BOX,wcol,px,wy,pz,0,0.06,1.5,1.15);
-        if(lit&&rng()<0.22) pt(B,px,wy,pz+(ax==='z'?Math.sign(off)*0.15:0),WARM,1.45);
+        if(rng()<0.12) pt(B,px,wy,pz+(ax==='z'?Math.sign(off)*0.15:0),WARM,1.45);
       }
       if(litE(rng)) anchor(B,ax==='z'?cx:cx+off/2,wy,ax==='z'?cz+off/2:cz);
     }
@@ -1324,6 +1378,7 @@ function buildChunk(ix,iz){
   for(const a of B.aabbs)obstAdd(a);
   const addStatic=(g,mat)=>{const m=new THREE.Mesh(g,mat);m.matrixAutoUpdate=false;m.updateMatrix();chunkGroup.add(m);entry.meshes.push(m);return m;};
   if(B.solid.length)addStatic(mergeGeos(B.solid),MAT_SOLID);
+  for(const fv in B.fac){if(B.fac[fv].length)addStatic(mergeGeos(B.fac[fv]),FACADE_MATS[+fv]);}
   if(B.emi.length)addStatic(mergeGeos(B.emi),MAT_EMISSIVE);
   if(B.pool.length)addStatic(mergeGeos(B.pool),MAT_POOL);
   if(B.pp.length){
