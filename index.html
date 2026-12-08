@@ -159,7 +159,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v39';
+const GAME_VERSION='v40';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -189,6 +189,9 @@ const host=document.getElementById('game');
 let renderer;
 try{
   renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+  // v40: сортировка объектов отключена — все прозрачные материалы аддитивные (порядок не важен,
+  // сложение коммутативно), непрозрачные корректно отсекаются depth-тестом; экономия CPU на сортировке
+  renderer.sortObjects=false;
 }catch(e){
   showFatal('WebGL недоступен на этом устройстве: '+e.message);
   throw e;
@@ -811,7 +814,7 @@ function pushFacade(B,v,cx,cz,w,h,d,shops){
 // Один многоэтажный дом с витринами, окнами и гирляндами
 function building(B,cx,cz,w,d,fl,rng,shops){
   const col=pick(WALL_COLORS,rng), FH=3.0, H=fl*FH;
-  const fv=Math.floor(rng()*8);
+  const fv=B.facVar[Math.floor(rng()*B.facVar.length)]; // v40: 1 из 2 вариантов чанка (см. buildChunk)
   if(farMode)push(B.solid,BOX,col,cx,H/2,cz,0,w,H,d); // дальний слой — простой крашеный бокс, как раньше
   else pushFacade(B,fv,cx,cz,w,H,d,shops);            // ближний слой — текстурированный корпус (цоколь отдельно у витринных)
   push(B.solid,BOX,col,cx,H+0.18,cz,0,w+0.5,0.5,d+0.5);
@@ -1474,6 +1477,13 @@ function buildChunk(ix,iz){
   const rng=rng2(ix,iz,101);
   const type=cellType(ix,iz);
   const B=newB();
+  // v40: не более 2 вариантов фасада на чанк (отдельный seeded-rng — раскладка мира не меняется):
+  // было до 8 fac-мешей + 8 wtex-мешей на чанк, станет ≤2+2. Соседние дома в блоке и в жизни
+  // обычно однотипные; разные чанки по-прежнему различаются между собой
+  {
+    const rv=rng2(ix,iz,909);
+    B.facVar=[Math.floor(rv()*8),Math.floor(rv()*8)];
+  }
   const ox=ix*CELL, oz=iz*CELL;
   buildGroundRoads(B,ox,oz,ix,iz,rng,type);
   if(type==='city')buildCity(B,ox,oz,rng);
