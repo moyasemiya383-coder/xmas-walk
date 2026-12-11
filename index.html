@@ -138,7 +138,8 @@ const rng2 = (x,y,s) => mulberry32(hash2i(x,y,s));
 // давали GC-фризы 100-300мс при постройке чанков. Результат идентичен, память — 1 выделение.
 function mergeGeos(geos){
   let nv=0,ni=0;
-  for (const g of geos){const p=g.attributes.position.array;nv+=p.length/3;ni+=g.index?g.index.array.length:0;}
+  // v55: неиндексная геометрия (RB/ExtrudeGeometry) тоже занимает ni, иначе хвост объединения (колёса) молча обрезается
+  for (const g of geos){const p=g.attributes.position.array;nv+=p.length/3;ni+=g.index?g.index.array.length:p.length/3;}
   const pos=new Float32Array(nv*3),nrm=new Float32Array(nv*3),uvs=new Float32Array(nv*2),col=new Float32Array(nv*3);
   const idx=new Uint32Array(ni);
   let vo=0,io=0;
@@ -167,7 +168,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v54';
+const GAME_VERSION='v55';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
