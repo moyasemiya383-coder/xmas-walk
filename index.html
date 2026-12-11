@@ -167,7 +167,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v51';
+const GAME_VERSION='v52';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -294,6 +294,8 @@ const MAT_POOL=new THREE.MeshBasicMaterial({vertexColors:true,blending:THREE.Add
 const BOX=new THREE.BoxGeometry(1,1,1);
 const PLANE=new THREE.PlaneGeometry(1,1);
 const CYL6=new THREE.CylinderGeometry(1,1,1,6);
+// v52: колесо — готовая геометрия с осью вдоль X (без трюков с масштабом при повороте через матрицу)
+const WHEEL=(()=>{const w=new THREE.CylinderGeometry(1,1,1,10);w.rotateZ(Math.PI/2);return w;})();
 const CYL5=new THREE.CylinderGeometry(1,1,1,5);
 const CONE6=new THREE.ConeGeometry(1,1,6);
 const CONE4=new THREE.ConeGeometry(1,1,4);
@@ -1756,6 +1758,7 @@ function makePed(rng,kid){
     S(PED_GEO.hatBrim,0xd4c04a,0,1.58,0);
   } else if(kind===5){ // костюм ёлки
     P.cone=add(PED_GEO.coneBody,pmat(0x1e6a34),0,1.15,0);
+    S(PED_GEO.torso,0x1e6a34,0,1.28,0,0.75,0.4,0.75); // v52: плечи — без них руки торчат из воздуха
     E(PED_GEO.star,0xffd86a,0,1.75,0);
     bareLegs=true;
   } else if(kind===6){ // костюм подарка
@@ -1771,9 +1774,9 @@ function makePed(rng,kid){
     S(PED_GEO.antler,0x4a3020,-0.12,1.62,0);
     S(PED_GEO.scarf,0xc43a3a,0,1.36,0);
   } else if(kind===8){ // ангел
-    dressColor=0xf0f0f8; bareArms=true;
-    S(PED_GEO.torso,0xf0f0f8,0,1.12,0);
-    P.skirt=add(PED_GEO.skirt,pmat(0xf0f0f8),0,1.03,0);
+    dressColor=0xd8d2f0; bareArms=true; // v52: чистый белый сливался со снегом — тело «исчезало»
+    S(PED_GEO.torso,0xd8d2f0,0,1.12,0);
+    P.skirt=add(PED_GEO.skirt,pmat(0xd8d2f0),0,1.03,0);
     P.halo=add(PED_GEO.halo,emat(0xffe9b0),0,1.72,0);
     P.halo.rotation.x=Math.PI/2;
   } else if(kind===10){ // Дед Мороз (синяя шуба)
@@ -1807,8 +1810,9 @@ function makePed(rng,kid){
   pushRT(solid,PED_GEO.pelvis,bm[kind]||cloth2,0,0.88,0,0,0,0);
   // руки
   const armMat=pmat(bareArms&&dressColor?dressColor:(kind===1&&bareArms?skin:cloth));
-  P.armL=add(PED_GEO.arm,armMat,0.26,1.34,0);
-  P.armR=add(PED_GEO.arm,armMat,-0.26,1.34,0);
+  // v52: руки прижаты к корпусу (±0.26 -> ±0.22) — раньше торчали из воздуха у узких нарядов
+  P.armL=add(PED_GEO.arm,armMat,0.22,1.34,0);
+  P.armR=add(PED_GEO.arm,armMat,-0.22,1.34,0);
   if(bareArms&&dressColor){P.armL.material=pmat(skin);P.armR.material=pmat(skin);}
   // голова и причёска
   S(PED_GEO.head,skin,0,1.52,0);
@@ -2477,102 +2481,126 @@ function RB(w,h,d,r){
 function buildCarMesh(rng){
   const g=new THREE.Group();
   const col=pick(CAR_COLORS,rng);
-  // v35: все статичные части запекаются в 2 меша (solid+emissive) вместо ~30 отдельных Mesh —
-  // было до 30 draw calls на машину, стало 3 (solid, emissive, свечение фар)
+  // v35: все статические части запекаются в 2 меша (solid+emissive) вместо ~30 отдельных Mesh
   const solid=[],emi=[];
   const S=(geo,c,x,y,z,sx,sy,sz,rx,rz)=>pushRT(solid,geo,c,x,y,z,rx||0,0,rz||0,sx,sy,sz);
   const E=(geo,c,x,y,z,sx,sy,sz)=>pushRT(emi,geo,c,x,y,z,0,0,0,sx,sy,sz);
-  S(RB(2.0,0.7,4.2,0.15),col,0,0.75,0);
-  S(RB(1.7,0.6,2.2,0.12),col,0,1.35,-0.3);
-  S(BOX,col,0,1.08,1.35,1.8,0.1,1.3);
-  S(BOX,SNOW_TOP,0,1.16,1.35,1.7,0.05,1.2);
-  S(BOX,SNOW_TOP,0,1.68,-0.3,1.6,0.06,2.1);
-  for(const wz of[-1.4,1.4])for(const wx of[-0.85,0.85]){
-    S(CYL6,0x1a1a20,wx,0.35,wz,0.35,0.24,0.35,undefined,Math.PI/2);
-    S(CYL6,0x9aa2b0,wx,0.35,wz,0.15,0.26,0.15,undefined,Math.PI/2);
-  }
-  S(BOX,0x2a2a34,0,0.42,2.14,2.05,0.2,0.22);
-  S(BOX,0x2a2a34,0,0.42,-2.14,2.05,0.2,0.22);
-  S(BOX,0x2a2a34,0,0.72,2.13,0.9,0.16,0.05);
-  S(BOX,0x18222e,0,1.42,0.78,1.5,0.55,0.04,-0.5);
-  S(BOX,0x18222e,0,1.42,-1.42,1.5,0.5,0.04,0.5);
-  S(BOX,0x18222e,0.86,1.4,-0.3,0.03,0.34,1.6);
-  S(BOX,0x18222e,-0.86,1.4,-0.3,0.03,0.34,1.6);
-  S(BOX,0x2a2a34,1.005,0.78,0.6,0.02,0.55,0.04);
-  S(BOX,0x2a2a34,-1.005,0.78,0.6,0.02,0.55,0.04);
-  S(BOX,0xd0d4dc,1.01,0.98,0.3,0.04,0.05,0.2);
-  S(BOX,0xd0d4dc,-1.01,0.98,0.3,0.04,0.05,0.2);
-  E(BOX,0xfff2cc,-0.6,0.75,2.12,0.3,0.2,0.06);
-  E(BOX,0xfff2cc,0.6,0.75,2.12,0.3,0.2,0.06);
-  E(BOX,0xff3a3a,-0.6,0.75,-2.12,0.3,0.16,0.06);
-  E(BOX,0xff3a3a,0.6,0.75,-2.12,0.3,0.16,0.06);
+  // v52: 4 вида авто — седан, кроссовер, минибус, пикап
+  const kind=Math.floor(rng()*4);
   const decor=rng();
+  const gc=pick([0xc43a3a,0x2e7a4a,0x2e6ac4],rng);
+  let bw,bd,gy; // ширина/длина кузова и высота бортовой гирлянды
+  if(kind===0){ // седан
+    bw=2.0;bd=4.2;gy=0.72;
+    S(RB(2.0,0.7,4.2,0.15),col,0,0.75,0);
+    S(RB(1.7,0.6,2.2,0.12),col,0,1.35,-0.3);
+    S(BOX,col,0,1.08,1.35,1.8,0.1,1.3);
+    S(BOX,SNOW_TOP,0,1.16,1.35,1.7,0.05,1.2);
+    S(BOX,SNOW_TOP,0,1.68,-0.3,1.6,0.06,2.1);
+    // v52: лобовое и заднее стекло наклонены как у реальных авто (поворот вокруг X).
+    // Раньше поворот шёл вокруг Z — «стёкла» заваливались набок
+    S(BOX,0x18222e,0,1.38,0.82,1.5,0.56,0.04,-0.45);
+    S(BOX,0x18222e,0,1.38,-1.44,1.5,0.56,0.04,0.45);
+    S(BOX,0x18222e,0.86,1.4,-0.3,0.03,0.34,1.6);
+    S(BOX,0x18222e,-0.86,1.4,-0.3,0.03,0.34,1.6);
+    S(BOX,0x2a2a34,1.005,0.78,0.6,0.02,0.55,0.04);
+    S(BOX,0x2a2a34,-1.005,0.78,0.6,0.02,0.55,0.04);
+    S(BOX,0xd0d4dc,1.01,0.98,0.3,0.04,0.05,0.2);
+    S(BOX,0xd0d4dc,-1.01,0.98,0.3,0.04,0.05,0.2);
+    S(BOX,0x3a3a44,0,1.72,0.2,1.5,0.05,0.1);
+    S(BOX,0x3a3a44,0,1.72,-0.8,1.5,0.05,0.1);
+    if(decor>0.35){
+      S(BOX,gc,0.25,1.92,-0.3,0.42,0.34,0.42);
+      E(BOX,0xffe9b0,0.25,1.92,-0.3,0.46,0.08,0.1);
+      if(decor>0.7){
+        S(BOX,0xd4c04a,-0.3,1.89,-0.35,0.34,0.28,0.34);
+        E(BOX,0xffe9b0,-0.3,1.89,-0.35,0.38,0.07,0.09);
+      }
+    }
+  } else if(kind===1){ // кроссовер — выше, крупнее колёса, рейлинги
+    bw=2.1;bd=4.3;gy=1.0;
+    S(RB(2.1,0.95,4.3,0.18),col,0,0.88,0);
+    S(RB(1.9,0.68,2.6,0.14),col,0,1.66,-0.1);
+    S(BOX,SNOW_TOP,0,2.02,-0.1,1.8,0.06,2.5);
+    S(BOX,0x18222e,0,1.62,1.28,1.7,0.6,0.04,-0.4);
+    S(BOX,0x18222e,0,1.62,-1.48,1.7,0.6,0.04,0.4);
+    S(BOX,0x18222e,0.96,1.64,-0.1,0.03,0.36,2.0);
+    S(BOX,0x18222e,-0.96,1.64,-0.1,0.03,0.36,2.0);
+    S(BOX,0x3a3a44,0.7,2.04,-0.1,0.06,0.06,2.4);
+    S(BOX,0x3a3a44,-0.7,2.04,-0.1,0.06,0.06,2.4);
+    if(decor>0.55){
+      S(BOX,gc,0.3,2.22,-0.1,0.42,0.3,0.42);
+      E(BOX,0xffe9b0,0.3,2.22,-0.1,0.46,0.08,0.1);
+    }
+  } else if(kind===2){ // минибус — высокий цельный кузов, ёлка на крыше
+    bw=2.1;bd=4.6;gy=1.15;
+    S(RB(2.1,1.5,4.6,0.2),col,0,1.05,0);
+    S(BOX,SNOW_TOP,0,1.84,0,1.9,0.06,4.3);
+    S(BOX,0x18222e,0,1.45,2.32,1.8,0.72,0.04,-0.12);
+    S(BOX,0x18222e,1.06,1.4,0.9,0.03,0.52,1.15);
+    S(BOX,0x18222e,-1.06,1.4,0.9,0.03,0.52,1.15);
+    S(BOX,0x18222e,1.06,1.4,-0.9,0.03,0.52,1.15);
+    S(BOX,0x18222e,-1.06,1.4,-0.9,0.03,0.52,1.15);
+    S(BOX,0x5a3a22,0,1.95,-0.3,0.1,0.24,0.1);
+    S(CONE6,0x1e6a34,0,2.3,-0.3,0.55,0.85,0.55);
+    E(BOX,0xffd86a,0,2.76,-0.3,0.14,0.14,0.14);
+  } else { // пикап — кабина спереди, открытый кузов с подарками
+    bw=2.0;bd=4.4;gy=0.98;
+    S(RB(2.0,0.75,4.4,0.15),col,0,0.72,0);
+    S(RB(1.8,0.7,1.6,0.12),col,0,1.35,0.9);
+    S(BOX,SNOW_TOP,0,1.72,0.9,1.7,0.06,1.5);
+    S(BOX,0x18222e,0,1.36,1.76,1.6,0.52,0.04,-0.4);
+    S(BOX,0x18222e,0.91,1.34,0.9,0.03,0.34,1.2);
+    S(BOX,0x18222e,-0.91,1.34,0.9,0.03,0.34,1.2);
+    S(BOX,0x8a8f9a,0.93,1.12,-1.15,0.06,0.4,2.05);
+    S(BOX,0x8a8f9a,-0.93,1.12,-1.15,0.06,0.4,2.05);
+    S(BOX,0x8a8f9a,0,1.12,-2.12,1.86,0.4,0.07);
+    S(BOX,SNOW_TOP,0.35,1.36,-1.4,0.45,0.08,0.45);
+    if(decor>0.5){
+      S(BOX,gc,-0.3,1.32,-1.5,0.4,0.32,0.4);
+      E(BOX,0xffe9b0,-0.3,1.32,-1.5,0.44,0.08,0.1);
+    } else {
+      S(BOX,SNOW_TOP,-0.35,1.33,-0.85,0.4,0.07,0.4);
+    }
+  }
+  // бампера, фары, габариты — привязаны к габаритам кузова
+  S(BOX,0x2a2a34,0,0.42,bd/2+0.05,bw+0.05,0.2,0.16);
+  S(BOX,0x2a2a34,0,0.42,-bd/2-0.05,bw+0.05,0.2,0.16);
+  E(BOX,0xfff2cc,-bw*0.3,gy+0.02,bd/2+0.04,0.3,0.2,0.06);
+  E(BOX,0xfff2cc,bw*0.3,gy+0.02,bd/2+0.04,0.3,0.2,0.06);
+  E(BOX,0xff3a3a,-bw*0.3,gy+0.02,-bd/2-0.04,0.3,0.16,0.06);
+  E(BOX,0xff3a3a,bw*0.3,gy+0.02,-bd/2-0.04,0.3,0.16,0.06);
   if(decor<0.85){
-    S(CAR_WREATH,0x1e6a34,0,0.78,2.16,1,1,1);
-    E(BOX,0xff3a3a,0,1.04,2.16,0.16,0.12,0.08);
+    S(CAR_WREATH,0x1e6a34,0,gy+0.1,bd/2+0.08,1,1,1);
+    E(BOX,0xff3a3a,0,gy+0.36,bd/2+0.08,0.16,0.12,0.08);
   }
-  E(BOX,0xffd27a,0.99,1.02,0.4,0.04,0.07,3.2);
-  E(BOX,0xffd27a,-0.99,1.02,0.4,0.04,0.07,3.2);
-  // v51: праздничная гирлянда-«канат» по бортам — цветные огоньки вдоль кузова
-  {
-    const gcs=[0xff5a5a,0xffd27a,0x7aff9a,0x7ac8ff];let gi=0;
-    for(let zz=-1.68;zz<=1.69;zz+=0.48){
-      E(BOX,gcs[gi%4],1.01,0.72,zz,0.03,0.1,0.1);gi++;
-      E(BOX,gcs[gi%4],-1.01,0.72,zz,0.03,0.1,0.1);gi++;
-    }
+  // v52: колёса из готовой повёрнутой геометрии (ось X), выступают из-под кузова —
+  // полностью видны с боков, у всех осей одинаковые
+  const wr=kind===0?0.35:kind===2?0.42:0.4;
+  const wz=bd*0.33;
+  for(const sd of[-1,1])for(const zf of[-1,1]){
+    S(WHEEL,0x1a1a20,sd*(bw/2-0.02),wr,zf*wz,0.26,wr,wr);
+    S(WHEEL,0x9aa2b0,sd*(bw/2-0.02),wr,zf*wz,0.28,wr*0.45,wr*0.45);
   }
-  S(BOX,0x3a3a44,0,1.72,0.2,1.5,0.05,0.1);
-  S(BOX,0x3a3a44,0,1.72,-0.8,1.5,0.05,0.1);
-  if(decor>0.35){
-    const gc=pick([0xc43a3a,0x2e7a4a,0x2e6ac4],rng);
-    S(BOX,gc,0.25,1.92,-0.3,0.42,0.34,0.42);
-    E(BOX,0xffe9b0,0.25,1.92,-0.3,0.46,0.08,0.1);
-    if(decor>0.7){
-      S(BOX,0xd4c04a,-0.3,1.89,-0.35,0.34,0.28,0.34);
-      E(BOX,0xffe9b0,-0.3,1.89,-0.35,0.38,0.07,0.09);
-    }
+  // v52: бортовая гирлянда — светящиеся ТОЧКИ, как на уличных гирляндах,
+  // но вдвое мельче (0.17 против 0.34); общий материал MAT_GLOW_PTS —
+  // компенсация размера и туман работают так же
+  const gn=9,half=bd*0.4;
+  const pa=new Float32Array(gn*2*3),pc2=new Float32Array(gn*2*3),ps2=new Float32Array(gn*2);
+  let q=0;
+  for(const sd of[-1,1])for(let i2=0;i2<gn;i2++){
+    pa[q*3]=sd*(bw/2+0.04);pa[q*3+1]=gy;pa[q*3+2]=-half+2*half*i2/(gn-1);
+    const cc=COLC(FEST[(i2+kind)%FEST.length]);
+    pc2[q*3]=cc.r;pc2[q*3+1]=cc.g;pc2[q*3+2]=cc.b;ps2[q]=0.17;q++;
   }
-  S(BOX,0x3a3a44,0.92,1.42,0.85,0.14,0.1,0.06);
-  S(BOX,0x3a3a44,-0.92,1.42,0.85,0.14,0.1,0.06);
+  const gg=new THREE.BufferGeometry();
+  gg.setAttribute('position',new THREE.BufferAttribute(pa,3));
+  gg.setAttribute('pcolor',new THREE.BufferAttribute(pc2,3));
+  gg.setAttribute('size',new THREE.BufferAttribute(ps2,1));
+  g.add(new THREE.Points(gg,MAT_GLOW_PTS));
   if(solid.length)g.add(new THREE.Mesh(mergeGeos(solid),MAT_SOLID));
   if(emi.length)g.add(new THREE.Mesh(mergeGeos(emi),MAT_EMISSIVE));
-  // свечение фар перенесено в общий CAR_GLOW (v36) — 1 call на все машины вместо 1 на машину
   return g;
-}
-// v36: свечение фар всех машин — один общий Points (обновляемые вершины) вместо отдельного
-// на каждую машину: минус до 24 draw calls и минус 25 объектов в обходе матриц
-const CAR_GLOW_MAX=40;
-let carGlowPts=null;
-function ensureCarGlow(){
-  if(carGlowPts)return;
-  const n=CAR_GLOW_MAX*2;
-  const pos=new Float32Array(n*3),pc=new Float32Array(n*6),sz=new Float32Array(n*2);
-  for(let i=0;i<n;i++){pc[i*6]=1;pc[i*6+1]=0.95;pc[i*6+2]=0.8;pc[i*6+3]=1;pc[i*6+4]=0.95;pc[i*6+5]=0.8;sz[i*2]=2.2;sz[i*2+1]=2.2;}
-  const hg=new THREE.BufferGeometry();
-  hg.setAttribute('position',new THREE.BufferAttribute(pos,3));
-  hg.setAttribute('pcolor',new THREE.BufferAttribute(pc,6));
-  hg.setAttribute('size',new THREE.BufferAttribute(sz,2));
-  hg.boundingSphere=new THREE.Sphere(new THREE.Vector3(),1e6);
-  carGlowPts=new THREE.Points(hg,MAT_SKY_PTS);
-  carGlowPts.frustumCulled=false;
-  scene.add(carGlowPts);
-}
-function updateCarGlow(){
-  ensureCarGlow();
-  const pa=carGlowPts.geometry.attributes.position;const arr=pa.array;
-  let n=0;
-  for(const c of cars){
-    if(!c.g.visible)continue;
-    if(n>=CAR_GLOW_MAX)break;
-    const p0=c.g.position,ry=c.g.rotation.y,cs=Math.cos(ry),sn=Math.sin(ry);
-    const o=n*6;
-    // локальные (-0.6,0.8,2.3) и (0.6,0.8,2.3) -> мир: x'=x·cos+z·sin, z'=-x·sin+z·cos
-    arr[o]=p0.x-0.6*cs+2.3*sn; arr[o+1]=0.8; arr[o+2]=p0.z+0.6*sn+2.3*cs;
-    arr[o+3]=p0.x+0.6*cs+2.3*sn; arr[o+4]=0.8; arr[o+5]=p0.z-0.6*sn+2.3*cs;
-    n++;
-  }
-  carGlowPts.geometry.setDrawRange(0,n*2);
-  pa.needsUpdate=true;
 }
 function isRoadSeg(axis,k,seg){
   if(axis==='x'?isPedX(k,seg):isPedZ(k,seg))return false;
@@ -3533,7 +3561,6 @@ function loop(now){
   if(ncx!==lastCellX||ncz!==lastCellZ||now-chunkScanT>250){chunkScanT=now;lastCellX=ncx;lastCellZ=ncz;updateChunks(player.x,player.z,2);updateFarLights(player.x,player.z,3);}
   updatePeds(dt);
   updateCars(dt);
-  updateCarGlow();
   updateSnow(dt,now*0.001);
   updateDynLights(dt);
   skyGroup.position.set(player.x,0,player.z);
