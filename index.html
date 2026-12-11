@@ -168,7 +168,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v61';
+const GAME_VERSION='v62';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -501,7 +501,11 @@ let R=3;                                // радиус чанков (меняе
 const SNOW_TOP=0xdfe8f8, ASPH=0x454b58, ASPH2=0x3c4250;
 
 // ── Типы ячеек (детерминированные, мир бесконечен во все стороны) ──
+// v62: тестовый режим «?show=theater,circus» — весь мир из grand-регионов, здания только
+// перечисленных типов (или все 10, если ?show=all). Обычная игра — без параметра.
+const SHOW_IDS=(()=>{try{const m=(typeof location!=='undefined'&&location.search||'').match(/[?&]show=([^&]+)/);return m?m[1].split(',').map(s=>s.trim()).filter(Boolean):[];}catch(e){return[];}})();
 function regionType(rx,rz){
+  if(SHOW_IDS.length) return 'grand';
   const r=rng2(rx,rz,777)();
   if(r<0.10) return 'grand';
   if(r<0.22) return 'bigpark';
@@ -1130,7 +1134,8 @@ function bTheater(B,cx,cz,rng){
   gSnowCornice(B,cx,cz-1,19,10,7.7);
   for(let i=0;i<7;i++){ // полукруглый портик (дуга к улице)
     const a=-1.22+i*(2.44/6);
-    push(B.solid,CYL6,0xe4d8b8,cx+Math.sin(a)*4.6,5.2,cz+3.5+Math.cos(a)*4.6,0,0.45,7.6,0.45);
+    // v62: колонны от земли (низ на y=0) — раньше низ был на 1.4 и колонны висели в воздухе
+    push(B.solid,CYL6,0xe4d8b8,cx+Math.sin(a)*4.6,4.5,cz+3.5+Math.cos(a)*4.6,0,0.45,9.0,0.45);
   }
   push(B.solid,BOX,0xbfb294,cx,7.55,cz+3.5,0,12.5,0.7,1.0); // антаблемент над портиком
   gBanner(B,cx,9.0,cz+4.4,'ТЕАТР','#5a1f3e');
@@ -1316,9 +1321,14 @@ function bCircus(B,cx,cz,rng){
     const a=i/10*TAU;
     push(B.emi,BOX,0xffe2ae,cx+Math.sin(a)*6.86,4.6,cz-1+Math.cos(a)*6.86,a,1.0,2.2,0.06);
   }
-  for(let i=0;i<4;i++){ // гирлянда по кругу между 4 точками
-    const a0=i/4*TAU,a1=(i+1)/4*TAU;
-    garland(B,cx+Math.sin(a0)*7.3,7.6,cz-1+Math.cos(a0)*7.3,cx+Math.sin(a1)*7.3,7.6,cz-1+Math.cos(a1)*7.3,0.25,0.55,rng,FEST);
+  // v62: гирлянда-КОЛЬЦО по дуге окружности (раньше 4 хорды давали «квадрат» с углами)
+  {
+    const n=Math.max(24,Math.round(TAU*7.3/0.55));
+    for(let i=0;i<n;i++){
+      const a=i/n*TAU;
+      pt(B,cx+Math.sin(a)*7.3,7.6+Math.sin(i*1.7)*0.07,cz-1+Math.cos(a)*7.3,pick(FEST,rng),0.34);
+      if(rng()<0.3) pt(B,cx+Math.sin(a)*7.3,7.68+Math.sin(i*1.7)*0.07,cz-1+Math.cos(a)*7.3,WARM,0.85);
+    }
   }
   anchor(B,cx,6,cz+2);
   aabb(B,cx,cz-1,7.1,7.1);
@@ -1346,7 +1356,8 @@ function bGallery(B,cx,cz,rng){
   }
   gBanner(B,cx,8.4,cz+2.4,'ПАССАЖ','#5a4a1f');
   garland(B,cx-10.2,7.4,cz+2.4,cx+10.2,7.4,cz+2.4,0.3,0.7,rng,FEST);
-  for(const fx of[-11.2,11.2]) gFlag(B,cx+fx,6.9,cz+2.2,rng);
+  // v62: флаги стоят на карнизе (верх 7.2), а не висели в воздухе сбоку от стены
+  for(const fx of[-10.2,10.2]) gFlag(B,cx+fx,7.2,cz-2,rng);
   anchor(B,cx,5,cz+2);
   aabb(B,cx,cz-2,11,4.1);
   gYard(B,cx,cz,rng,[[-8.4,7.0],[8.4,7.0]],[[-4.4,8.4],[0,9.0],[4.4,8.4],[-8.8,8.8],[8.8,8.8]]);
@@ -1367,7 +1378,12 @@ const GRAND_TYPES=[
 ];
 // slot 0 — главный квартал региона (qx1qz0), slot 1 — второй квартал (qx0qz1, 50%)
 function grandBuilding(B,ox,oz,ix,iz,rng,slot){
-  const gi=Math.floor(rng2(ix,iz,slot===0?5858:5859)()*GRAND_TYPES.length);
+  let gi=Math.floor(rng2(ix,iz,slot===0?5858:5859)()*GRAND_TYPES.length);
+  if(SHOW_IDS.length&&SHOW_IDS[0]!=='all'){ // v62: тестовый режим — только выбранные типы
+    const id=SHOW_IDS[Math.floor(rng2(ix,iz,7717)()*SHOW_IDS.length)];
+    const fi=GRAND_TYPES.findIndex(t=>t.id===id);
+    if(fi>=0)gi=fi;
+  }
   GRAND_TYPES[gi].build(B,ox,oz-3.5,rng);
   beacon(B,ox,GRAND_TYPES[gi].top||12,oz-3.5,0xffd86a); // v61: указатель в небо
 }
