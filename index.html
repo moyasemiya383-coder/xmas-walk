@@ -167,7 +167,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v52';
+const GAME_VERSION='v53';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -2578,9 +2578,12 @@ function buildCarMesh(rng){
   // полностью видны с боков, у всех осей одинаковые
   const wr=kind===0?0.35:kind===2?0.42:0.4;
   const wz=bd*0.33;
+  // v53: колёса заметны с любого ракурса — шина выступает на 0.2 из-за кузова (было 0.11,
+  // тёмная шина сливалась с дорогой: казалось, что колёс нет или они только с одной стороны),
+  // светлая крупная ступица торчит из шины наружу и видна даже спереди
   for(const sd of[-1,1])for(const zf of[-1,1]){
-    S(WHEEL,0x1a1a20,sd*(bw/2-0.02),wr,zf*wz,0.26,wr,wr);
-    S(WHEEL,0x9aa2b0,sd*(bw/2-0.02),wr,zf*wz,0.28,wr*0.45,wr*0.45);
+    S(WHEEL,0x262a33,sd*(bw/2+0.05),wr,zf*wz,0.3,wr,wr);
+    S(WHEEL,0xcfd6e2,sd*(bw/2+0.05),wr,zf*wz,0.36,wr*0.6,wr*0.6);
   }
   // v52: бортовая гирлянда — светящиеся ТОЧКИ, как на уличных гирляндах,
   // но вдвое мельче (0.17 против 0.34); общий материал MAT_GLOW_PTS —
