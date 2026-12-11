@@ -168,7 +168,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v64';
+const GAME_VERSION='v65';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -1040,16 +1040,10 @@ function gYard(B,cx,cz,rng,trees,spots){ // территория здания: �
 // v61: указатель монументального здания — золотой столб света от крыши в небо со «звездой»
 // на вершине. Точки идут в отдельный список (bk) и рендерятся материалом MAT_BEACON
 // без depth-теста и тумана — столб виден сквозь дома и издалека, здание легко найти.
-function beacon(B,x,topY,z,col){
-  const H=46;
-  for(let y=topY+0.5;y<H;y+=1.5){
-    const t=(y-topY)/(H-topY);
-    B.bk.push(x+Math.sin(y*0.6)*0.12,y,z+Math.cos(y*0.53)*0.12);
-    const c=COLC(col); B.bkc.push(c.r,c.g,c.b);
-    B.bks.push(1.1+t*0.8);
-  }
-  let c=COLC(0xffe9a0); B.bk.push(x,H,z); B.bkc.push(c.r,c.g,c.b); B.bks.push(2.2); // звезда
-  c=COLC(0xffd86a); B.bk.push(x,H+0.9,z); B.bkc.push(c.r,c.g,c.b); B.bks.push(1.2);
+function beacon(B,x,topY,z,col){ // v65: только звезда над зданием (столб-гирлянда убран), цвет — свой у типа
+  const H=topY+2.2;
+  let c=COLC(col); B.bk.push(x,H,z); B.bkc.push(c.r,c.g,c.b); B.bks.push(2.6); // звезда
+  c=COLC(col); B.bk.push(x,H+0.9,z); B.bkc.push(c.r,c.g,c.b); B.bks.push(1.4); // гало
   for(let i=0;i<4;i++){
     const a=i/4*TAU+0.4;
     c=COLC(col); B.bk.push(x+Math.cos(a)*1.1,H+0.35,z+Math.sin(a)*1.1);
@@ -1100,10 +1094,10 @@ function bMuseum(B,cx,cz,rng){
   }
   push(B.solid,BOX,0xcabf9e,cx,9.9,cz,0,16,1.3,10.5);
   push(B.solid,TRI,0xd2c6a4,cx,11.5,cz+5.1,0,14,2.8,3.6);
-  push(B.solid,SPH,0x6fae92,cx,13.2,cz,0,3.6,3.6,3.6);
+  push(B.solid,SPH,GCUR,cx,13.2,cz,0,3.6,3.6,3.6); // v65: верх в цвет звезды
   push(B.solid,CYL5,0xd8ccaa,cx,15.2,cz,0,0.3,2.4,0.3);
-  push(B.solid,SPH,0xffd86a,cx,16.9,cz,0,0.5,0.5,0.5);
-  pt(B,cx,16.9,cz,0xffd86a,4.0);
+  push(B.solid,SPH,GCUR,cx,16.9,cz,0,0.5,0.5,0.5);
+  pt(B,cx,16.9,cz,GCUR,4.0);
   for(let i=0;i<7;i++){
     const px=cx-6.75+i*2.25;
     push(B.emi,BOX,0xffe2ae,px,4.8,cz+4.78,0,1.0,2.4,0.06);
@@ -1139,7 +1133,7 @@ function bTheater(B,cx,cz,rng){
     push(B.solid,CYL6,0xe4d8b8,cx+Math.sin(a)*4.6,4.5,cz+3.5+Math.cos(a)*4.6,0,0.45,9.0,0.45);
   }
   push(B.solid,BOX,0xbfb294,cx,7.55,cz+3.5,0,12.5,0.7,1.0); // антаблемент над портиком
-  gBanner(B,cx,9.0,cz+4.4,'ТЕАТР','#5a1f3e');
+  // v65: таблички с названиями убраны
   gWinZ(B,cx,4.4,cz-6.05,5,2.6,1.2,2.4);
   gWinX(B,cx+9.55,4.4,cz-1,3,2.2,1.2,2.4); gWinX(B,cx-9.55,4.4,cz-1,3,2.2,1.2,2.4);
   for(let i=0;i<9;i++){ // огни рампы по дуге
@@ -1172,10 +1166,10 @@ function bChurch(B,cx,cz,rng){
   push(B.solid,BOX,0xcfc3a2,cx+5.9,1.35+5.5,cz+4,0,4,11,4);
   gCornice(B,cx+5.9,cz+4,4,4,7.35);
   push(B.emi,BOX,0xffd9a8,cx+5.9,6.2,cz+6.05,0,1.4,1.8,0.06); // арка звона
-  gDome(B,cx+5.9,9.6,cz+4,2.0,0xd8b84a);
-  push(B.solid,BOX,0xffd86a,cx+5.9,13.6,cz+4,0,0.12,1.3,0.12);
-  push(B.solid,BOX,0xffd86a,cx+5.9,13.9,cz+4,0,0.6,0.12,0.12);
-  pt(B,cx+5.9,13.9,cz+4,0xffd86a,2.2);
+  gDome(B,cx+5.9,9.6,cz+4,2.0,GCUR); // v65: верх в цвет звезды
+  push(B.solid,BOX,GCUR,cx+5.9,13.6,cz+4,0,0.12,1.3,0.12);
+  push(B.solid,BOX,GCUR,cx+5.9,13.9,cz+4,0,0.6,0.12,0.12);
+  pt(B,cx+5.9,13.9,cz+4,GCUR,2.2);
   garland(B,cx-4.6,2.2,cz+7.6,cx+4.6,2.2,cz+7.6,0.2,0.6,rng,FEST);
   anchor(B,cx,6,cz+4);
   aabb(B,cx,cz-1,4.6,8.1); aabb(B,cx+5.9,cz+4,2.9,2.9); aabb(B,cx,cz-11.0,3.6,3.6);
@@ -1202,9 +1196,8 @@ function bStation(B,cx,cz,rng){
   gCornice(B,cx,cz-6.2,5,5,7.5);
   push(B.emi,CIRC,0xffe9b0,cx,9.6,cz-3.63,0,1.5,1.5,1); // циферблат
   push(B.emi,CIRC,0xffe9b0,cx,9.6,cz-8.77,Math.PI,1.5,1.5,1);
-  gDome(B,cx,10.6,cz-6.2,2.3,0x6fae92);
+  gDome(B,cx,10.6,cz-6.2,2.3,GCUR); // v65
   gWinX(B,cx+8.05,4.6,cz-2,2,2.6,1.2,2.4); gWinX(B,cx-8.05,4.6,cz-2,2,2.6,1.2,2.4);
-  gBanner(B,cx,10.6,cz+3.0,'ВОКЗАЛ','#1f3e5a');
   garland(B,cx-8.2,8.9,cz+4.4,cx+8.2,8.9,cz+4.4,0.25,0.7,rng,FEST);
   anchor(B,cx,6,cz+4);
   aabb(B,cx,cz-2,8.1,6.1); aabb(B,cx,cz-6.2,2.6,2.6);
@@ -1222,7 +1215,7 @@ function bTownhall(B,cx,cz,rng){
   push(B.solid,BOX,0xcabf9e,cx,1.35+6.4,cz-5.5,0,5.4,12.8,5.4);
   gCornice(B,cx,cz-5.5,5.4,5.4,8.3);
   push(B.emi,CIRC,0xffe9b0,cx,10.6,cz-2.72,0,1.3,1.3,1);
-  gDome(B,cx,11.2,cz-5.5,2.2,0x8a4a3a);
+  gDome(B,cx,11.2,cz-5.5,2.2,GCUR); // v65
   // боковые крылья (П открыта к улице)
   for(const qx of[-1,1]){
     gBase(B,cx+qx*7.2,cz+0.5,6,12);
@@ -1232,7 +1225,6 @@ function bTownhall(B,cx,cz,rng){
     if(qx===1)gEntrance(B,cx+7.2,cz+6.5,cz+6.08,1.35,1.8,0,1,rng); // v60: вход ратуши (правое крыло)
     gWinX(B,cx+qx*9.75,4.2,cz+0.5,3,2.6,1.1,2.2);
   }
-  gBanner(B,cx,7.2,cz-2.6,'РАТУША','#2e5a3e');
   // двор внутри П: ёлки, фонарики-точки, места пешеходов
   garland(B,cx-6.8,7.0,cz+0.5,cx,7.6,cz+0.5,0.15,0.6,rng,FEST);
   garland(B,cx,7.6,cz+0.5,cx+6.8,7.0,cz+0.5,0.15,0.6,rng,FEST);
@@ -1260,8 +1252,7 @@ function bUniversity(B,cx,cz,rng){
   push(B.solid,CYL6,0xd8cdb0,cx-6,1.35+4,cz+2,0,4,8,4);
   gCornice(B,cx-6,cz+2,8,8,9.35);
   gColsRow(B,cx-8.6,cx-3.4,5.65,7.9,cz+5.4,5); // v63: колонны низом на цоколе (верх 1.7)
-  gDome(B,cx-6,9.9,cz+2,2.6,0x6fae92);
-  gBanner(B,cx,8.9,cz-1.9,'УНИВЕРСИТЕТ','#3e2e5a');
+  gDome(B,cx-6,9.9,cz+2,2.6,GCUR); // v65
   gFlag(B,cx+7.6,7.9,cz+7.6,rng);
   anchor(B,cx,6,cz);
   aabb(B,cx,cz-5,8.1,3.1); aabb(B,cx+5,cz+1.5,3.1,7.1); aabb(B,cx-6,cz+2,4.6,4.6);
@@ -1277,7 +1268,7 @@ function bPalace(B,cx,cz,rng){
   // центральный купол
   push(B.solid,BOX,0xcabf9e,cx,1.35+5.4,cz-5.5,0,7,10.8,6.5);
   gCornice(B,cx,cz-5.5,7,6.5,9.6);
-  gDome(B,cx,12.2,cz-5.5,3.2,0x6fae92);
+  gDome(B,cx,12.2,cz-5.5,3.2,GCUR); // v65
   // длинные боковые крылья
   for(const qx of[-1,1]){
     gBase(B,cx+qx*7.6,cz+1.5,7,14);
@@ -1287,7 +1278,6 @@ function bPalace(B,cx,cz,rng){
     gWinZ(B,cx+qx*7.6,4.6,cz+8.05,2,2.4,1.1,2.4);
     gFlag(B,cx+qx*10.4,8.4,cz+7.2,rng);
   }
-  gBanner(B,cx,10.8,cz-2.0,'ДВОРЕЦ','#5a1f2e');
   // парадный двор: фонтан, ёлки, гирлянда между крыльями
   fountain(B,cx,cz+1.5,rng);
   garland(B,cx-9.9,8.6,cz+3.4,cx-9.9,8.6,cz+8.2,0.2,0.7,rng,FEST);
@@ -1306,8 +1296,7 @@ function bLibrary(B,cx,cz,rng){
   push(B.solid,BOX,0xbfb294,cx,9.6,cz+3.6,0,11,0.8,0.9);
   gWinX(B,cx+6.05,4.6,cz-2,3,2.6,1.1,2.4); gWinX(B,cx-6.05,4.6,cz-2,3,2.6,1.1,2.4);
   gWinZ(B,cx,4.6,cz-8.05,4,2.2,1.1,2.4);
-  gDome(B,cx,10.4,cz-2,2.5,0xd8b84a);
-  gBanner(B,cx,10.9,cz+2.6,'БИБЛИОТЕКА','#2e4a5a');
+  gDome(B,cx,10.4,cz-2,2.5,GCUR); // v65
   // v64: гирлянда двумя сегментами — не перекрывает дверь (дверь cx+1.84±0.5)
   garland(B,cx-5.4,2.3,cz+5.4,cx+0.6,2.3,cz+5.4,0.2,0.6,rng,FEST);
   garland(B,cx+3.1,2.3,cz+5.4,cx+5.4,2.3,cz+5.4,0.2,0.6,rng,FEST);
@@ -1320,13 +1309,13 @@ function bLibrary(B,cx,cz,rng){
 function bCircus(B,cx,cz,rng){
   gBase(B,cx,cz-1,14.4,14.4);
   push(B.solid,CYL6,0xd2b98a,cx,1.35+3.2,cz-1,0,6.8,6.4,6.8);
-  push(B.solid,CONE6,0xc43a3a,cx,9.4,cz-1,0,7.4,3.4,7.4);
+  push(B.solid,CONE6,GCUR,cx,9.4,cz-1,0,7.4,3.4,7.4); // v65: купол в цвет звезды
   push(B.solid,CONE6,SNOW_TOP,cx,10.6,cz-1,0,4.4,1.6,4.4);
   push(B.solid,CYL5,0xd8ccaa,cx,11.6,cz-1,0,0.14,1.4,0.14);
-  push(B.solid,BOX,0xc43a3a,cx+0.5,12.1,cz-1,0,1.0,0.55,0.05);
-  pt(B,cx,12.4,cz-1,0xffe08a,2.2);
-  for(let i=0;i<10;i++){ // v64: окна прижаты к 6-гранной стене (радиус грани, не 6.86 над плоскостями)
-    const a=i/10*TAU;
+  push(B.solid,BOX,GCUR,cx+0.5,12.1,cz-1,0,1.0,0.55,0.05);
+  pt(B,cx,12.4,cz-1,GCUR,2.2);
+  for(let i=0;i<10;i++){ // v64: окна прижаты к грани; v65: сдвиг на полшага — окно не на двери
+    const a=(i+0.5)/10*TAU;
     let d=a%(TAU/6); if(d<0)d+=TAU/6; d=Math.abs(d-TAU/12); // угол до центра грани
     const R=6.8*Math.cos(Math.PI/6)/Math.cos(d)+0.03;
     push(B.emi,BOX,0xffe2ae,cx+Math.sin(a)*R,4.6,cz-1+Math.cos(a)*R,a,1.0,2.2,0.5);
@@ -1364,7 +1353,6 @@ function bGallery(B,cx,cz,rng){
     if(Math.abs(px-(cx-8.4))<1.8||Math.abs(px-cx)<1.8||Math.abs(px-(cx+8.4))<1.8)continue;
     push(B.emi,BOX,0xffd9a8,px,2.9,cz+1.55,0,2.0,2.0,0.06);
   }
-  gBanner(B,cx,8.4,cz+2.4,'ПАССАЖ','#5a4a1f');
   garland(B,cx-10.2,7.4,cz+2.4,cx+10.2,7.4,cz+2.4,0.3,0.7,rng,FEST);
   // v62: флаги стоят на карнизе (верх 7.2), а не висели в воздухе сбоку от стены
   for(const fx of[-10.2,10.2]) gFlag(B,cx+fx,7.2,cz-2,rng);
@@ -1386,6 +1374,7 @@ const GRAND_TYPES=[
   {id:'circus',    name:'Цирк',        build:bCircus,    top:11.5,bc:0xff6a6a},
   {id:'gallery',   name:'Пассаж',      build:bGallery,   top:9.0, bc:0xf0f0ff},
 ];
+let GCUR=0xffd86a; // v65: цвет текущего здания — им красятся верхние элементы (купола, шпили)
 // slot 0 — главный квартал региона (qx1qz0), slot 1 — второй квартал (qx0qz1, 50%)
 function grandBuilding(B,ox,oz,ix,iz,rng,slot){
   let gi=Math.floor(rng2(ix,iz,slot===0?5858:5859)()*GRAND_TYPES.length);
@@ -1393,9 +1382,14 @@ function grandBuilding(B,ox,oz,ix,iz,rng,slot){
     const id=SHOW_IDS[Math.floor(rng2(ix,iz,7717)()*SHOW_IDS.length)];
     const fi=GRAND_TYPES.findIndex(t=>t.id===id);
     if(fi>=0)gi=fi;
+  } else if(SHOW_IDS[0]==='all'){ // v65: все 10 типов подряд — новые тип каждые 2 клетки вдоль улицы
+    const rx=Math.floor(ix/2);
+    gi=((rx%10)+10)%10;
+    if(slot===1)gi=(gi+5)%10;
   }
+  GCUR=GRAND_TYPES[gi].bc||0xffd86a;
   GRAND_TYPES[gi].build(B,ox,oz-3.5,rng);
-  beacon(B,ox,GRAND_TYPES[gi].top||12,oz-3.5,GRAND_TYPES[gi].bc||0xffd86a); // v61: указатель в небо, v63: цвет по типу
+  beacon(B,ox,GRAND_TYPES[gi].top||12,oz-3.5,GCUR); // v61: указатель, v63: цвет по типу, v65: только звезда
 }
 // Сцена для выступлений
 function stage(B,cx,cz,rng){
@@ -1673,7 +1667,7 @@ function buildGrand(B,ox,oz,ix,iz,rng){
     stage(B,ox-3.5,oz,rng);
   } else {
     // v59: во втором «городском» квадранте — 50% ещё одно большое здание, иначе беседка
-    if(rng2(ix,iz,5859)()<0.5) grandBuilding(B,ox,oz,ix,iz,rng,1);
+    if(SHOW_IDS.length||rng2(ix,iz,5859)()<0.5) grandBuilding(B,ox,oz,ix,iz,rng,1); // v65: в тестовом режиме здание всегда
     else gazebo(B,ox,oz,rng);
   }
   // палаточные ряды по свободным местам
@@ -1681,7 +1675,7 @@ function buildGrand(B,ox,oz,ix,iz,rng){
   const monQ=(ix&1)===1&&(iz&1)===0;
   const stageQ=(ix&1)===0&&(iz&1)===0;
   // v59: квадрант (0,1) теперь может быть зданием (слот 1) — палатки там не ставим
-  const bldQ=(ix&1)===0&&(iz&1)===1&&rng2(ix,iz,5859)()<0.5;
+  const bldQ=(ix&1)===0&&(iz&1)===1&&(SHOW_IDS.length||rng2(ix,iz,5859)()<0.5); // v65: согласовано с dispatch
   let spots;
   if(treeQ||monQ||bldQ) spots=[];
   else if(stageQ) spots=[[0,7],[6.5,7],[-6.5,7],[6.5,-7],[-6.5,-7]];
