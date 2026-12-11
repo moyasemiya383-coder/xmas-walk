@@ -168,7 +168,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v59';
+const GAME_VERSION='v60';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -543,13 +543,23 @@ function lampBlockedByTrees(B,x,z){
   }
   return false;
 }
+// v60: фонарь не должен стоять вплотную/сквозь лавочки, столбы и стены — проверяем aabbs
+// (регистрируются до фонарей в порядке постройки) с запасом 0.55
+function lampBlockedByProps(B,x,z){
+  for(let i=0;i<B.aabbs.length;i++){
+    const a=B.aabbs[i];
+    if(x>a.x1-0.55&&x<a.x2+0.55&&z>a.z1-0.55&&z<a.z2+0.55)return true;
+  }
+  return false;
+}
+function lampClear(B,x,z){return !lampBlockedByTrees(B,x,z)&&!lampBlockedByProps(B,x,z);}
 function lampShift(B,x,z){
-  for(const o of[[2,0],[-2,0],[0,2],[0,-2],[4,0],[-4,0],[0,4],[0,-4]])
-    if(!lampBlockedByTrees(B,x+o[0],z+o[1]))return[x+o[0],z+o[1]];
+  for(const o of[[2,0],[-2,0],[0,2],[0,-2],[4,0],[-4,0],[0,4],[0,-4],[2,2],[-2,2],[2,-2],[-2,-2]])
+    if(lampClear(B,x+o[0],z+o[1]))return[x+o[0],z+o[1]];
   return null;
 }
 function smallLamp(B,x,z){
-  if(lampBlockedByTrees(B,x,z)){
+  if(!lampClear(B,x,z)){
     const s=lampShift(B,x,z);
     if(!s)return;
     x=s[0];z=s[1];
@@ -595,7 +605,7 @@ function helixLights(B,cx,cz,y0,y1,r0,r1,turns,rng){
 
 // ═══════════════════ PROPS ═══════════════════
 function lampPost(B,x,z,rng){
-  if(lampBlockedByTrees(B,x,z)){
+  if(!lampClear(B,x,z)){
     const s=lampShift(B,x,z);
     if(!s)return;
     x=s[0];z=s[1];
@@ -646,6 +656,11 @@ function decidTree(B,x,z,s,rng){
   B.trees.push(x,z,cr);
 }
 function bench(B,x,z,ry,rng){
+  // v60: лавочка не ставится вплотную к уже стоящим объектам (фонари, деревья, стены — их aabbs)
+  for(let i=0;i<B.aabbs.length;i++){
+    const a=B.aabbs[i];
+    if(x>a.x1-0.7&&x<a.x2+0.7&&z>a.z1-0.7&&z<a.z2+0.7)return;
+  }
   // v49: убраны копланарные грани (мигание/з-файтинг на краях): низ снега совпадал с верхом
   // сиденья (0.49==0.49), задняя грань спинки была на 0.005 от грани сиденья, а широкие грани
   // ножек совпадали с гранями сиденья. Теперь зазоры/утоплены: снег +0.01 и меньше сиденья,
@@ -981,9 +996,62 @@ function gBanner(B,cx,y,cz,name,bg){ // баннер с именем здани�
   addBanner(B,cx,y,cz,0,Math.max(6,name.length*1.15),1.5,name,bg,'#ffe2ae');
   pt(B,cx,y+1.25,cz,0xffd86a,1.6);
 }
+// v60: ёлка на территории здания не должна входить в корпус (aabbs уже зарегистрированы
+// строителем до gYard). Если крона (cr) задевает aabb — отодвигаем от стены, иначе не сажаем.
+function gYardTree(B,x,z,rng){
+  const s=rand2(rng,0.9,1.3),cr=1.55*s+0.4;
+  for(let att=0;att<3;att++){
+    let bd=1e9,bi=-1;
+    for(let i=0;i<B.aabbs.length;i++){
+      const a=B.aabbs[i];
+      const dx=Math.max(a.x1-x,0,x-a.x2),dz=Math.max(a.z1-z,0,z-a.z2);
+      const d=Math.hypot(dx,dz);
+      if(d<bd){bd=d;bi=i;}
+    }
+    if(bd>=cr)break;
+    const a=B.aabbs[bi];
+    const ax=clamp(x,a.x1,a.x2),az=clamp(z,a.z1,a.z2);
+    let nx=x-ax,nz=z-az,L=Math.hypot(nx,nz);
+    if(L<0.01){nx=x-(a.x1+a.x2)/2;nz=z-(a.z1+a.z2)/2;L=Math.hypot(nx,nz);}
+    if(L<0.01)break;
+    const need=cr-bd+0.1;
+    x+=nx/L*Math.min(need,2.0);z+=nz/L*Math.min(need,2.0);
+  }
+  for(let i=0;i<B.aabbs.length;i++){
+    const a=B.aabbs[i];
+    const dx=Math.max(a.x1-x,0,x-a.x2),dz=Math.max(a.z1-z,0,z-a.z2);
+    if(Math.hypot(dx,dz)<cr)return;
+  }
+  firTree(B,x,z,s,rng,true);
+}
 function gYard(B,cx,cz,rng,trees,spots){ // территория здания: ёлки + точки пешеходов
-  for(const [tx,tz] of trees) firTree(B,cx+tx,cz+tz,rand2(rng,0.9,1.3),rng,true);
+  for(const [tx,tz] of trees) gYardTree(B,cx+tx,cz+tz,rng);
   for(const [sx,sz] of spots) regSpot(B,cx+sx,cz+sz,'yard',1.2,1.2);
+}
+// v60: вход здания — лесенка к цоколю + площадка (верх цоколя); mode: 1=полный (дверь,
+// рама, козырёк, фонарики, гирлянда), 2=дверь без козырька (колоннада/купол над входом),
+// 0=только лесенка (арки входа уже есть)
+function gSteps(B,cx,fz,w,top){
+  push(B.solid,BOX,0xbfb294,cx,top*0.25,fz+1.05,0,w+2.4,top*0.5,1.0);
+  push(B.solid,BOX,0xb5a988,cx,top*0.375,fz+0.5,0,w+1.8,top*0.75,1.0);
+}
+function gEntrance(B,cx,fz,wallZ,baseY,w,dx,mode,rng){
+  gSteps(B,cx,fz,w,baseY);
+  if(mode===0)return;
+  const dxp=cx+dx;
+  push(B.solid,BOX,0x6a3a2a,dxp,baseY+1.4,wallZ+0.05,0,w,2.8,0.1); // дверное полотно
+  push(B.emi,BOX,0xffd9a8,dxp,baseY+3.05,wallZ+0.04,0,w*0.7,0.35,0.06); // фрамуга
+  push(B.solid,BOX,0x8a7a5a,dxp-(w/2+0.2),baseY+1.6,wallZ+0.06,0,0.3,3.2,0.14);
+  push(B.solid,BOX,0x8a7a5a,dxp+(w/2+0.2),baseY+1.6,wallZ+0.06,0,0.3,3.2,0.14);
+  push(B.solid,BOX,0x8a7a5a,dxp,baseY+3.3,wallZ+0.06,0,w+1.0,0.35,0.16);
+  pt(B,dxp-1.4,baseY+2.6,wallZ+0.3,0xffd9a8,0.9); pt(B,dxp+1.4,baseY+2.6,wallZ+0.3,0xffd9a8,0.9);
+  if(mode!==1)return;
+  const cy=baseY+3.85;
+  push(B.solid,BOX,0xcabf9e,dxp,cy,wallZ+0.65,0,w+2.6,0.18,1.7); // козырёк
+  push(B.solid,BOX,SNOW_TOP,dxp,cy+0.17,wallZ+0.65,0,w+2.8,0.16,1.9);
+  push(B.solid,CYL5,0x8a8a96,dxp-(w/2+1.0),cy/2,wallZ+1.35,0,0.07,cy,0.07);
+  push(B.solid,CYL5,0x8a8a96,dxp+(w/2+1.0),cy/2,wallZ+1.35,0,0.07,cy,0.07);
+  garland(B,dxp-(w/2+1.0),cy-0.25,wallZ+1.35,dxp+(w/2+1.0),cy-0.25,wallZ+1.35,0.15,0.5,rng,FEST);
 }
 // ── 1. МУЗЕЙ ── бывшее монументальное здание (оформление не тронуто)
 function bMuseum(B,cx,cz,rng){
@@ -1029,6 +1097,7 @@ function bMuseum(B,cx,cz,rng){
   addBanner(B,cx,12.4,cz+5.6,0,8,1.6,'С РОЖДЕСТВОМ!','#7a1f2e','#ffe2ae');
   // v59: передняя территория музея — ёлки и пешеходы (как у остальных grand-зданий)
   gYard(B,cx,cz,rng,[[-8.2,8.2],[8.2,8.2]],[[0,8.4],[-4.2,9.2],[4.2,9.2]]);
+  gEntrance(B,cx,cz+6.5,cz+4.78,1.3,1.0,1.25,2,rng); // v60: вход музея между колоннами
 }
 // ── 2. ТЕАТР ── широкие кулисы, полукруглый портик, огни рампы
 function bTheater(B,cx,cz,rng){
@@ -1054,6 +1123,7 @@ function bTheater(B,cx,cz,rng){
   anchor(B,cx,6,cz+4);
   aabb(B,cx,cz-1,9.7,5.7);
   gYard(B,cx,cz,rng,[[-7.6,7.4],[7.6,7.4]],[[0,8.2],[-4,9.2],[4,9.2]]);
+  gEntrance(B,cx,cz+4.5,cz+4.02,1.35,2.6,0.7,1,rng); // v60: вход театра
 }
 // ── 3. ХРАМ ── неф с апсидой, звонница с золотым куполом и крестом
 function bChurch(B,cx,cz,rng){
@@ -1064,7 +1134,7 @@ function bChurch(B,cx,cz,rng){
   push(B.solid,BOX,SNOW_TOP,cx,9.55,cz-1,0,0.7,0.3,15.4);  // снег на коньке
   push(B.solid,CYL6,0xcfc3a2,cx,1.35+2.5,cz-9.6,0,2.8,5,2.8); // апсида
   push(B.solid,SPH,0x8a8478,cx,5.1,cz-9.6,0,2.8,1.8,2.8);
-  gWinZ(B,cx,5.2,cz+6.55,3,2.6,1.0,2.8);
+  gWinZ(B,cx,5.2,cz+6.55,2,3.4,1.0,2.8); // v60: окна по бокам от двери
   gWinX(B,cx+4.55,5.2,cz-1,3,3.2,1.0,2.8); gWinX(B,cx-4.55,5.2,cz-1,3,3.2,1.0,2.8);
   // звонница
   push(B.solid,BOX,0xcfc3a2,cx+5.9,1.35+5.5,cz+4,0,4,11,4);
@@ -1078,6 +1148,7 @@ function bChurch(B,cx,cz,rng){
   anchor(B,cx,6,cz+4);
   aabb(B,cx,cz-1,4.6,8.1); aabb(B,cx+5.9,cz+4,2.1,2.1); aabb(B,cx,cz-9.6,2.9,2.0);
   gYard(B,cx,cz,rng,[[-6.4,7.6],[6.0,7.9]],[[-2.6,8.4],[2.8,8.4],[0.2,6.8]]);
+  gEntrance(B,cx,cz+7.0,cz+6.53,1.35,1.8,0,1,rng); // v60: вход храма
 }
 // ── 4. ВОКЗАЛ ── стеклянная крыша-арка, башня с часами
 function bStation(B,cx,cz,rng){
@@ -1106,6 +1177,7 @@ function bStation(B,cx,cz,rng){
   anchor(B,cx,6,cz+4);
   aabb(B,cx,cz-2,8.1,6.1); aabb(B,cx,cz-6.2,2.6,2.6);
   gYard(B,cx,cz,rng,[[-7.4,7.6],[7.4,7.6]],[[0,8.6],[-4.4,9.6],[4.4,9.6]]);
+  gEntrance(B,cx,cz+4.0,cz+3.62,1.35,2.2,0,0,rng); // v60: лесенка к центральному арке-входу
 }
 // ── 5. РАТУША ── П-образная: задний корпус + два крыла, башня, двор внутри
 function bTownhall(B,cx,cz,rng){
@@ -1124,7 +1196,8 @@ function bTownhall(B,cx,cz,rng){
     gBase(B,cx+qx*7.2,cz+0.5,6,12);
     push(B.solid,BOX,0xd2c4a0,cx+qx*7.2,1.35+2.9,cz+0.5,0,5,5.8,11);
     gCornice(B,cx+qx*7.2,cz+0.5,5,11,7.2); gSnowCornice(B,cx+qx*7.2,cz+0.5,5,11,7.2);
-    gWinZ(B,cx+qx*7.2,4.2,cz+6.05,2,2.4,1.1,2.2);
+    gWinZ(B,cx+qx*7.2,4.2,cz+6.05,2,3.4,1.1,2.2); // v60: окна по бокам от двери
+    if(qx===1)gEntrance(B,cx+7.2,cz+6.5,cz+6.08,1.35,1.8,0,1,rng); // v60: вход ратуши (правое крыло)
     gWinX(B,cx+qx*9.75,4.2,cz+0.5,3,2.6,1.1,2.2);
   }
   gBanner(B,cx,7.2,cz-2.6,'РАТУША','#2e5a3e');
@@ -1148,6 +1221,7 @@ function bUniversity(B,cx,cz,rng){
   push(B.solid,BOX,0xd2c4a0,cx+5,1.35+3.3,cz+1.5,0,5,6.6,13);
   gCornice(B,cx+5,cz+1.5,5,13,7.9); gSnowCornice(B,cx+5,cz+1.5,5,13,7.9);
   gWinX(B,cx+7.55,4.4,cz+1.5,3,2.8,1.1,2.3);
+  gEntrance(B,cx+5,cz+8.5,cz+8.03,1.35,1.8,0,1,rng); // v60: вход университета (фасад крыла)
   // ротонда слева-спереди
   push(B.solid,CYL6,0xd8cdb0,cx-6,1.35+4,cz+2,0,4,8,4);
   gCornice(B,cx-6,cz+2,8,8,9.35);
@@ -1187,6 +1261,7 @@ function bPalace(B,cx,cz,rng){
   anchor(B,cx,6,cz);
   aabb(B,cx,cz-5.5,11,2.9); aabb(B,cx-7.6,cz+1.5,3.6,7.1); aabb(B,cx+7.6,cz+1.5,3.6,7.1);
   gYard(B,cx,cz,rng,[[-3.8,5.8],[3.8,5.8]],[[0,5.9],[-4.6,2.9],[4.6,2.9]]);
+  gEntrance(B,cx,cz-2.25,cz-2.22,1.35,2.6,0,1,rng); // v60: парадный вход дворца (со стороны двора)
 }
 // ── 8. БИБЛИОТЕКА ── кубический корпус с колоннадой и золотым куполом
 function bLibrary(B,cx,cz,rng){
@@ -1203,6 +1278,7 @@ function bLibrary(B,cx,cz,rng){
   anchor(B,cx,6,cz+2);
   aabb(B,cx,cz-2,6.6,6.6);
   gYard(B,cx,cz,rng,[[-6.6,6.8],[6.6,6.8]],[[0,7.6],[-4,8.8],[4,8.8]]);
+  gEntrance(B,cx,cz+4.5,cz+4.03,1.35,1.0,1.84,2,rng); // v60: вход библиотеки между колоннами
 }
 // ── 9. ЦИРК ── круглый корпус с куполом и флагом
 function bCircus(B,cx,cz,rng){
@@ -1224,6 +1300,7 @@ function bCircus(B,cx,cz,rng){
   anchor(B,cx,6,cz+2);
   aabb(B,cx,cz-1,7.1,7.1);
   gYard(B,cx,cz,rng,[[-8.6,6.4],[8.6,6.4]],[[0,8.8],[-6.4,8.0],[6.4,8.0]]);
+  gEntrance(B,cx,cz+6.2,cz+5.83,1.35,1.8,0,1,rng); // v60: вход цирка
 }
 // ── 10. ПАССАЖ ── длинная галерея со стеклянными сводами и витринами
 function bGallery(B,cx,cz,rng){
@@ -1250,6 +1327,7 @@ function bGallery(B,cx,cz,rng){
   anchor(B,cx,5,cz+2);
   aabb(B,cx,cz-2,11,4.1);
   gYard(B,cx,cz,rng,[[-8.4,7.0],[8.4,7.0]],[[-4.4,8.4],[0,9.0],[4.4,8.4],[-8.8,8.8],[8.8,8.8]]);
+  gEntrance(B,cx,cz+2.0,cz+1.52,1.35,2.2,0,0,rng); // v60: лесенка к центральной арке пассажа
 }
 // ── реестр: обращение по id/name, выбор по сиду ячейки ──
 const GRAND_TYPES=[
