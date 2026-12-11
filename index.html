@@ -64,7 +64,7 @@
     <div class="row"><span>Скорость</span><input type="range" min="2" max="14" step="0.5" value="7" data-k="moveSpeed"/><span class="val" data-for="moveSpeed">7</span></div>
     <div class="row"><span>Показывать FPS</span><div class="switch" data-k="fps"></div></div>
     <h2 style="margin-top:14px;font-size:14px;">Производительность</h2>
-    <div class="row"><span>Разрешение буфера</span><input type="range" min="0" max="4" step="1" data-k="resIdx"/><span class="val" data-for="resIdx">100%</span></div>
+    <div class="row"><span>Разрешение буфера</span><input type="range" min="0" max="2" step="1" data-k="resIdx"/><span class="val" data-for="resIdx">2K</span></div>
     <div class="row"><span>Дальность прорисовки</span><input type="range" min="0" max="2" step="1" data-k="distIdx"/><span class="val" data-for="distIdx">Далеко</span></div>
     <div class="row"><span>Динамические света</span><input type="range" min="0" max="12" step="2" data-k="lightN"/><span class="val" data-for="lightN">12</span></div>
     <div class="row"><span>Пешеходы, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="pedN"/><span class="val" data-for="pedN">100%</span></div>
@@ -168,31 +168,38 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v55';
+const GAME_VERSION='v56';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
 // Направление всех ползунков единое: вправо = больше/лучше (разрешение выше, дальность дальше).
-// resIdx: 0=25% … 4=100%; distIdx: 0=Близко … 2=Далеко; ИИ пешеходов привязан к ползунку «Пешеходы», авто — всегда на полную
-if(CFG.resIdx===undefined){CFG.resIdx=WEAK_DEV?2:4;CFG.distIdx=2;CFG.resVer=4;}
-else if(CFG.resVer!==4){ // разовая миграция: инверсия индексов после смены направления
-  CFG.resIdx=clamp(4-CFG.resIdx,0,4);
-  if(CFG.distIdx!==undefined)CFG.distIdx=clamp(2-CFG.distIdx,0,2);
-  CFG.resVer=4;
+// resIdx: 0=HD(720) 1=2K(1080) 2=4K(2160); distIdx: 0=Близко … 2=Далеко; ИИ пешеходов привязан к ползунку «Пешеходы», авто — всегда на полную
+if(CFG.resIdx===undefined){CFG.resIdx=WEAK_DEV?0:1;CFG.distIdx=2;CFG.resVer=5;}
+else if(CFG.resVer!==5){ // v56: разовая миграция — старые проценты -> ближайший пресет HD/2K/4K по высоте буфера
+  if(CFG.resVer!==4){CFG.resIdx=clamp(4-CFG.resIdx,0,4);if(CFG.distIdx!==undefined)CFG.distIdx=clamp(2-CFG.distIdx,0,2);}
+  const oldH=Math.round(innerHeight*([25,33,50,75,100][clamp(nnz(CFG.resIdx,0),0,4)])/100);
+  CFG.resIdx=oldH>=1620?2:oldH>=900?1:0;
+  CFG.resVer=5;
 }
 if(CFG.distIdx===undefined)CFG.distIdx=2;
 if(CFG.farGeo===undefined)CFG.farGeo=true;
 if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
 if(CFG.pedN===undefined)CFG.pedN=100;
 // Плотность авто и ИИ авто управляемых ползунков больше не имеют — всегда максимум (см. CAR_CAP и AI_CAR[2])
-const RES_PCTS=[25,33,50,75,100]; // по возрастанию: вправо = выше разрешение
+// v56: пресеты буфера — фиксированные вертикальные разрешения (вправо = выше). Буфер держит высоту пресета
+// (с сохранением аспекта окна), канвас растягивается CSS: 4K на ТВ 1080p = суперсэмплинг x2.
+const RES_PRESETS=[{label:'HD',h:720},{label:'2K',h:1080},{label:'4K',h:2160}];
 // v42/v43: компенсация размера глоу-точек. gl_PointSize задаётся в ПИКСЕЛЯХ буфера, поэтому на низком
 // разрешении та же точка накрывает бОльшую относительную площадь экрана и после растяжения буфера
 // выглядит крупным мягким пятном света. Чтобы этот вид был одинаковым на ЛЮБОМ разрешении,
 // размер точек умножается на k = разрешение%/12.5 (v43: база ужата в 4 раза — «крупнее раза 4»):
 // 100% -> x8, 75% -> x6, 50% -> x4, 33% -> ~x2.6, 25% -> x2. Фаллофф (1-d)^2 не трогаем —
 // апскейл его не меняет. Драйвер может дополнительно зажать размер своим ALIASED_POINT_SIZE_RANGE.
-function glowKVal(){return clamp(nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100)/12.5,1,8);}
+// v56: референс размеров гирлянд — 2K (1080 строк буфера), там k=8 — вид ровно тот же, что прежде на «100%» ТВ 1080p.
+// Раньше k считался от процента и НЕ знал фактическую высоту буфера — на другой высоте окна размер гирлянд уплывал.
+// Теперь k пропорционален фактической высоте буфера: HD(720)->5.3, 2K(1080)->8, 4K(2160)->16 — в буферных пикселях
+// точки растут пропорционально, и после растяжения канваса визуальный размер гирлянд одинаков на любом разрешении.
+function glowKVal(){return Math.max(0.5,BH*(8/1080));}
 var GLOW_K_MATS=[]; // глоу-материалы регистрируются здесь при создании; обновляются из applyRes
 // v44: энергокомпенсация. Свет точки аддитивен: суммарный свет пропорционален площади (k^2).
 // В v43 размер вырос x4, а яркость осталась — каждый bulb стал излучать в 16 раз больше света
@@ -226,7 +233,7 @@ try{
 // v51: буфер задаётся вручную (pixelRatio=1 + setSize(...,false)), канвас растягивается CSS.
 // Раньше буфер умножался на devicePixelRatio — на WebView с DPR>1 «50%» на деле давало ×1.5-3 пикселей.
 let BW=1920,BH=1080;
-const applyRes=()=>{const p=nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100)/100;BW=Math.max(320,Math.round(innerWidth*p));BH=Math.max(180,Math.round(innerHeight*p));renderer.setPixelRatio(1);renderer.setSize(BW,BH,false);updateGlowK();};
+const applyRes=()=>{const pr=RES_PRESETS[clamp(nnz(CFG.resIdx,0),0,2)];const p=Math.min(pr.h/Math.max(1,innerHeight),3840/Math.max(1,innerWidth));BW=Math.max(320,Math.round(innerWidth*p));BH=Math.max(180,Math.round(innerHeight*p));renderer.setPixelRatio(1);renderer.setSize(BW,BH,false);updateGlowK();};
 applyRes();
 renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -3477,7 +3484,7 @@ function applySettings(){
   }
   snowGeo.setDrawRange(0,snowOn?SNOW_MAX:0);
   const setLabel=(k,txt)=>{const v=document.querySelector('.val[data-for="'+k+'"]');if(v)v.textContent=txt;};
-  setLabel('resIdx',RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)]+'%');
+  setLabel('resIdx',RES_PRESETS[clamp(nnz(CFG.resIdx,0),0,2)].label);
   setLabel('distIdx',['Близко','Средне','Далеко'][clamp(nnz(CFG.distIdx,0),0,2)]);
   PED_CAP=clamp(Math.round((WEAK_DEV?60:130)*CFG.pedN/100),0,220);
   CAR_CAP=WEAK_DEV?12:25; // плотность авто всегда максимальная (ползунок убран)
