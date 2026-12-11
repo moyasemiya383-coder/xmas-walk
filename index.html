@@ -168,7 +168,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v60';
+const GAME_VERSION='v61';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -293,6 +293,10 @@ const MAT_GLOW_PTS=makeGlowMat(0.55,1.0);
 const MAT_SKY_PTS=makeGlowMat(0.0,1.0);
 const MAT_SNOWY=makeGlowMat(0.0,0.95);
 GLOW_K_MATS.push(MAT_GLOW_PTS,MAT_SKY_PTS,MAT_SNOWY);
+// v61: указатели монументальных зданий — без depth-теста (видны сквозь дома) и без тумана
+const MAT_BEACON=makeGlowMat(0.0,1.0);
+MAT_BEACON.depthTest=false;
+GLOW_K_MATS.push(MAT_BEACON);
 
 const MAT_SOLID=new THREE.MeshLambertMaterial({vertexColors:true});
 const MAT_EMISSIVE=new THREE.MeshBasicMaterial({vertexColors:true});
@@ -524,7 +528,7 @@ function isPedZ(k,xs){
 }
 
 // ═══════════════════ BUILDER CONTEXT ═══════════════════
-function newB(){return {solid:[],emi:[],pool:[],fac:{},wtex:{},gtex:{},pp:[],pc:[],ps:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
+function newB(){return {solid:[],emi:[],pool:[],fac:{},wtex:{},gtex:{},pp:[],pc:[],ps:[],bk:[],bkc:[],bks:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[]};}
 // ёлки не должны перекрывать фонари: trees=[x,z,r] (радиус кроны), anchors=[x,y,z] (фонари y<5)
 function treeBlockedByLamps(B,x,z,rad){
   const rr=rad+0.9;
@@ -1028,6 +1032,25 @@ function gYard(B,cx,cz,rng,trees,spots){ // территория здания: �
   for(const [tx,tz] of trees) gYardTree(B,cx+tx,cz+tz,rng);
   for(const [sx,sz] of spots) regSpot(B,cx+sx,cz+sz,'yard',1.2,1.2);
 }
+// v61: указатель монументального здания — золотой столб света от крыши в небо со «звездой»
+// на вершине. Точки идут в отдельный список (bk) и рендерятся материалом MAT_BEACON
+// без depth-теста и тумана — столб виден сквозь дома и издалека, здание легко найти.
+function beacon(B,x,topY,z,col){
+  const H=46;
+  for(let y=topY+0.5;y<H;y+=1.5){
+    const t=(y-topY)/(H-topY);
+    B.bk.push(x+Math.sin(y*0.6)*0.12,y,z+Math.cos(y*0.53)*0.12);
+    const c=COLC(col); B.bkc.push(c.r,c.g,c.b);
+    B.bks.push(1.1+t*0.8);
+  }
+  let c=COLC(0xffe9a0); B.bk.push(x,H,z); B.bkc.push(c.r,c.g,c.b); B.bks.push(2.2); // звезда
+  c=COLC(0xffd86a); B.bk.push(x,H+0.9,z); B.bkc.push(c.r,c.g,c.b); B.bks.push(1.2);
+  for(let i=0;i<4;i++){
+    const a=i/4*TAU+0.4;
+    c=COLC(col); B.bk.push(x+Math.cos(a)*1.1,H+0.35,z+Math.sin(a)*1.1);
+    B.bkc.push(c.r,c.g,c.b); B.bks.push(0.8);
+  }
+}
 // v60: вход здания — лесенка к цоколю + площадка (верх цоколя); mode: 1=полный (дверь,
 // рама, козырёк, фонарики, гирлянда), 2=дверь без козырька (колоннада/купол над входом),
 // 0=только лесенка (арки входа уже есть)
@@ -1331,21 +1354,22 @@ function bGallery(B,cx,cz,rng){
 }
 // ── реестр: обращение по id/name, выбор по сиду ячейки ──
 const GRAND_TYPES=[
-  {id:'museum',    name:'Музей',       build:bMuseum},
-  {id:'theater',   name:'Театр',       build:bTheater},
-  {id:'church',    name:'Храм',        build:bChurch},
-  {id:'station',   name:'Вокзал',      build:bStation},
-  {id:'townhall',  name:'Ратуша',      build:bTownhall},
-  {id:'university',name:'Университет', build:bUniversity},
-  {id:'palace',    name:'Дворец',      build:bPalace},
-  {id:'library',   name:'Библиотека',  build:bLibrary},
-  {id:'circus',    name:'Цирк',        build:bCircus},
-  {id:'gallery',   name:'Пассаж',      build:bGallery},
+  {id:'museum',    name:'Музей',       build:bMuseum,    top:15.0},
+  {id:'theater',   name:'Театр',       build:bTheater,   top:10.5},
+  {id:'church',    name:'Храм',        build:bChurch,    top:12.5},
+  {id:'station',   name:'Вокзал',      build:bStation,   top:12.5},
+  {id:'townhall',  name:'Ратуша',      build:bTownhall,  top:12.5},
+  {id:'university',name:'Университет', build:bUniversity,top:12.0},
+  {id:'palace',    name:'Дворец',      build:bPalace,    top:14.5},
+  {id:'library',   name:'Библиотека',  build:bLibrary,   top:12.0},
+  {id:'circus',    name:'Цирк',        build:bCircus,    top:11.5},
+  {id:'gallery',   name:'Пассаж',      build:bGallery,   top:9.0},
 ];
 // slot 0 — главный квартал региона (qx1qz0), slot 1 — второй квартал (qx0qz1, 50%)
 function grandBuilding(B,ox,oz,ix,iz,rng,slot){
   const gi=Math.floor(rng2(ix,iz,slot===0?5858:5859)()*GRAND_TYPES.length);
   GRAND_TYPES[gi].build(B,ox,oz-3.5,rng);
+  beacon(B,ox,GRAND_TYPES[gi].top||12,oz-3.5,0xffd86a); // v61: указатель в небо
 }
 // Сцена для выступлений
 function stage(B,cx,cz,rng){
@@ -1888,6 +1912,15 @@ function buildFarLights(ix,iz){
     m.matrixAutoUpdate=false;m.updateMatrix();
     farGroup.add(m);entry.push(m);
   }
+  if(B.bk.length){ // v61: маяки видны и в дальнем слое
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(B.bk,3));
+    g.setAttribute('pcolor',new THREE.Float32BufferAttribute(B.bkc,3));
+    g.setAttribute('size',new THREE.Float32BufferAttribute(B.bks,1));
+    const m=new THREE.Points(g,MAT_BEACON);
+    m.matrixAutoUpdate=false;m.updateMatrix();m.renderOrder=5;
+    farGroup.add(m);entry.push(m);
+  }
   // записываем чанк даже пустым — иначе он будет перестраиваться каждый кадр
   farLights.set(key,entry);
 }
@@ -1964,6 +1997,15 @@ function buildChunk(ix,iz){
     g.setAttribute('size',new THREE.Float32BufferAttribute(B.ps,1));
     const m=new THREE.Points(g,MAT_GLOW_PTS);
     m.matrixAutoUpdate=false;m.updateMatrix();
+    chunkGroup.add(m);entry.meshes.push(m);
+  }
+  if(B.bk.length){ // v61: маяки-указатели поверх всего (depthTest=false)
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(B.bk,3));
+    g.setAttribute('pcolor',new THREE.Float32BufferAttribute(B.bkc,3));
+    g.setAttribute('size',new THREE.Float32BufferAttribute(B.bks,1));
+    const m=new THREE.Points(g,MAT_BEACON);
+    m.matrixAutoUpdate=false;m.updateMatrix();m.renderOrder=5;
     chunkGroup.add(m);entry.meshes.push(m);
   }
   for(const m of B.meshes){chunkGroup.add(m);entry.meshes.push(m);}
