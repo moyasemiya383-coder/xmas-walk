@@ -134,35 +134,40 @@ function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a
 const rng2 = (x,y,s) => mulberry32(hash2i(x,y,s));
 
 // Безопасное слияние геометрий (работает и без индексов, и без uv)
+// v51: слияние на типизированных массивах — раньше миллионы push() в обычный JS-массив
+// давали GC-фризы 100-300мс при постройке чанков. Результат идентичен, память — 1 выделение.
 function mergeGeos(geos){
-  const pos=[],nrm=[],uvs=[],col=[],idx=[]; let off=0;
+  let nv=0,ni=0;
+  for (const g of geos){const p=g.attributes.position.array;nv+=p.length/3;ni+=g.index?g.index.array.length:0;}
+  const pos=new Float32Array(nv*3),nrm=new Float32Array(nv*3),uvs=new Float32Array(nv*2),col=new Float32Array(nv*3);
+  const idx=new Uint32Array(ni);
+  let vo=0,io=0;
   for (const g of geos){
     const p=g.attributes.position.array, n=g.attributes.normal.array;
-    const u=g.attributes.uv ? g.attributes.uv.array : new Float32Array(p.length/3*2);
-    const c=g.attributes.color ? g.attributes.color.array : new Float32Array(p.length).fill(1);
-    for (let k=0;k<p.length;k++) pos.push(p[k]);
-    for (let k=0;k<n.length;k++) nrm.push(n[k]);
-    for (let k=0;k<u.length;k++) uvs.push(u[k]);
-    for (let k=0;k<c.length;k++) col.push(c[k]);
+    const u=g.attributes.uv ? g.attributes.uv.array : null;
+    const c=g.attributes.color ? g.attributes.color.array : null;
     const vc=p.length/3;
-    if (g.index){ const i=g.index.array; for (let k=0;k<i.length;k++) idx.push(i[k]+off); }
-    else { for (let k=0;k<vc;k++) idx.push(k+off); }
-    off+=vc;
+    pos.set(p,vo*3); nrm.set(n,vo*3);
+    if(u)uvs.set(u,vo*2);
+    if(c)col.set(c,vo*3); else for(let k=0;k<vc;k++){col[(vo+k)*3]=1;col[(vo+k)*3+1]=1;col[(vo+k)*3+2]=1;}
+    if (g.index){ const i=g.index.array; for (let k=0;k<i.length;k++) idx[io++]=i[k]+vo; }
+    else { for (let k=0;k<vc;k++) idx[io++]=k+vo; }
+    vo+=vc;
     g.dispose();
   }
   const m=new THREE.BufferGeometry();
-  m.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-  m.setAttribute('normal',new THREE.Float32BufferAttribute(nrm,3));
-  m.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
-  m.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
-  m.setIndex(idx);
+  m.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  m.setAttribute('normal',new THREE.BufferAttribute(nrm,3));
+  m.setAttribute('uv',new THREE.BufferAttribute(uvs,2));
+  m.setAttribute('color',new THREE.BufferAttribute(col,3));
+  m.setIndex(new THREE.BufferAttribute(idx,1));
   return m;
 }
 
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v50';
+const GAME_VERSION='v51';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -217,7 +222,10 @@ try{
 }
 // ВАЖНО: setPixelRatio сам по себе буфер не меняет — обязателен setSize следом,
 // иначе ползунок разрешения не действует до случайного resize окна
-const applyRes=()=>{renderer.setPixelRatio((window.devicePixelRatio||1)*(nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100))/100);renderer.setSize(innerWidth,innerHeight);updateGlowK();};
+// v51: буфер задаётся вручную (pixelRatio=1 + setSize(...,false)), канвас растягивается CSS.
+// Раньше буфер умножался на devicePixelRatio — на WebView с DPR>1 «50%» на деле давало ×1.5-3 пикселей.
+let BW=1920,BH=1080;
+const applyRes=()=>{const p=nnz(RES_PCTS[clamp(nnz(CFG.resIdx,0),0,4)],100)/100;BW=Math.max(320,Math.round(innerWidth*p));BH=Math.max(180,Math.round(innerHeight*p));renderer.setPixelRatio(1);renderer.setSize(BW,BH,false);updateGlowK();};
 applyRes();
 renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -1512,6 +1520,7 @@ function dropFarLights(key){
   farLights.delete(key);
 }
 function updateFarLights(px,pz,budget){
+  if(!CFG.farGeo)return; // v51: раньше дальний слой строился ВСЕГДА, даже при выключенном переключателе — самый дорогой CPU-мусор
   const pcx=Math.floor(px/CELL),pcz=Math.floor(pz/CELL);
   for(const key of [...farLights.keys()]){
     const c=key.split(',');
@@ -1676,8 +1685,11 @@ const PED_GEO={
   skirt:(()=>{const g=new THREE.ConeGeometry(0.34,0.85,7);g.translate(0,-0.42,0);return g;})(),
   skirtShort:(()=>{const g=new THREE.ConeGeometry(0.3,0.42,7);g.translate(0,-0.21,0);return g;})(),
   head:new THREE.SphereGeometry(0.135,7,6),
+  eye:new THREE.BoxGeometry(0.035,0.045,0.02),
   hairCap:(()=>{const g=new THREE.SphereGeometry(0.15,7,5,0,TAU,0,Math.PI*0.55);return g;})(),
-  hairBob:(()=>{const g=new THREE.SphereGeometry(0.16,7,6);g.scale(1,0.9,1.05);g.translate(0,-0.03,0.01);return g;})(),
+  // v51: раньше hairBob был полным шаром r0.16 вокруг головы r0.135 — прячЬЛ ЛИЦО целиком («уродцы без лиц»);
+  // теперь сдвинут назад и сплюснут по Z — лицо открыто
+  hairBob:(()=>{const g=new THREE.SphereGeometry(0.16,7,6);g.scale(1,0.95,0.78);g.translate(0,-0.02,-0.05);return g;})(),
   pony:(()=>{const g=new THREE.CylinderGeometry(0.05,0.02,0.35,5);g.translate(0,-0.17,0);return g;})(),
   braid:(()=>{const g=new THREE.CylinderGeometry(0.045,0.03,0.55,5);g.translate(0,-0.27,0);return g;})(),
   hatSanta:(()=>{const g=new THREE.ConeGeometry(0.16,0.3,7);return g;})(),
@@ -1775,8 +1787,9 @@ function makePed(rng,kid){
     S(PED_GEO.coat,0xf0f4fa,0,0.7,0);
     S(new THREE.BoxGeometry(0.07,0.07,0.03),0x22242e,0,0.9,0.17);
     S(new THREE.BoxGeometry(0.07,0.07,0.03),0x22242e,0,0.74,0.17);
-    S(PED_GEO.hatSanta,0xd4691e,0,1.5,0.12,0.5,0.6,0.5,Math.PI/2);
-    S(PED_GEO.hatBrim,0x2a2a34,0,1.67,0,1.15,1.5,1.15);
+    // v51: раньше шляпа снеговика лежала НА БОКУ (конус rotateZ/PI/2) — уродство; теперь чёрный цилиндр
+    S(PED_GEO.hatBrim,0x22242e,0,1.63,0);
+    S(PED_GEO.hatSanta,0x22242e,0,1.78,0,1.0,1.2,1.0);
   } else if(kind===12){ // пряничный человечек
     S(PED_GEO.torso,0x8a5a2e,0,1.1,0);
     S(PED_GEO.coat,0x8a5a2e,0,0.7,0);
@@ -1799,6 +1812,9 @@ function makePed(rng,kid){
   if(bareArms&&dressColor){P.armL.material=pmat(skin);P.armR.material=pmat(skin);}
   // голова и причёска
   S(PED_GEO.head,skin,0,1.52,0);
+  // v51: глаза — без них головы-шары читаются как уродцы
+  S(PED_GEO.eye,0x1a1a20,0.05,1.55,0.125);
+  S(PED_GEO.eye,0x1a1a20,-0.05,1.55,0.125);
   const hc=pick(HAIR,rng);
   const hairKind=Math.floor(rng()*4);
   if(hairKind===0) S(PED_GEO.hairCap,hc,0,1.56,0);
@@ -2435,6 +2451,29 @@ function updatePeds(dt){
 // ═══════════════════ CARS ═══════════════════
 const cars=[];
 const CAR_WREATH=new THREE.TorusGeometry(0.26,0.08,6,12);
+// v51: скруглённый бокс — rounded-rect профиль + фаска (кузов/кабина машин). Кэш по размеру:
+// машины редки, а геометрия одна на все — строится один раз. Лёгкое скругление r≈0.15
+// читается как «округлый кузов», но не превращает машину в «буханку».
+const RB_CACHE=new Map();
+function RB(w,h,d,r){
+  const key=w+'|'+h+'|'+d+'|'+r;
+  let g=RB_CACHE.get(key);
+  if(g)return g;
+  const bs=r*0.75,bt=r*0.75;
+  const sh=new THREE.Shape();
+  const hw=w/2-bs,hd=d/2-bs,rr=Math.min(r,hw*0.9,hd*0.9);
+  sh.moveTo(-hw+rr,-hd);
+  sh.lineTo(hw-rr,-hd); sh.quadraticCurveTo(hw,-hd,hw,-hd+rr);
+  sh.lineTo(hw,hd-rr); sh.quadraticCurveTo(hw,hd,hw-rr,hd);
+  sh.lineTo(-hw+rr,hd); sh.quadraticCurveTo(-hw,hd,-hw,hd-rr);
+  sh.lineTo(-hw,-hd+rr); sh.quadraticCurveTo(-hw,-hd,-hw+rr,-hd);
+  const depth=Math.max(0.02,h-2*bt);
+  g=new THREE.ExtrudeGeometry(sh,{depth:depth,bevelEnabled:true,bevelThickness:bt,bevelSize:bs,bevelSegments:2,curveSegments:3});
+  g.rotateX(-Math.PI/2);
+  g.translate(0,-depth/2,0);
+  RB_CACHE.set(key,g);
+  return g;
+}
 function buildCarMesh(rng){
   const g=new THREE.Group();
   const col=pick(CAR_COLORS,rng);
@@ -2443,8 +2482,8 @@ function buildCarMesh(rng){
   const solid=[],emi=[];
   const S=(geo,c,x,y,z,sx,sy,sz,rx,rz)=>pushRT(solid,geo,c,x,y,z,rx||0,0,rz||0,sx,sy,sz);
   const E=(geo,c,x,y,z,sx,sy,sz)=>pushRT(emi,geo,c,x,y,z,0,0,0,sx,sy,sz);
-  S(BOX,col,0,0.75,0,2.0,0.7,4.2);
-  S(BOX,col,0,1.35,-0.3,1.7,0.6,2.2);
+  S(RB(2.0,0.7,4.2,0.15),col,0,0.75,0);
+  S(RB(1.7,0.6,2.2,0.12),col,0,1.35,-0.3);
   S(BOX,col,0,1.08,1.35,1.8,0.1,1.3);
   S(BOX,SNOW_TOP,0,1.16,1.35,1.7,0.05,1.2);
   S(BOX,SNOW_TOP,0,1.68,-0.3,1.6,0.06,2.1);
@@ -2474,6 +2513,14 @@ function buildCarMesh(rng){
   }
   E(BOX,0xffd27a,0.99,1.02,0.4,0.04,0.07,3.2);
   E(BOX,0xffd27a,-0.99,1.02,0.4,0.04,0.07,3.2);
+  // v51: праздничная гирлянда-«канат» по бортам — цветные огоньки вдоль кузова
+  {
+    const gcs=[0xff5a5a,0xffd27a,0x7aff9a,0x7ac8ff];let gi=0;
+    for(let zz=-1.68;zz<=1.69;zz+=0.48){
+      E(BOX,gcs[gi%4],1.01,0.72,zz,0.03,0.1,0.1);gi++;
+      E(BOX,gcs[gi%4],-1.01,0.72,zz,0.03,0.1,0.1);gi++;
+    }
+  }
   S(BOX,0x3a3a44,0,1.72,0.2,1.5,0.05,0.1);
   S(BOX,0x3a3a44,0,1.72,-0.8,1.5,0.05,0.1);
   if(decor>0.35){
@@ -3431,7 +3478,8 @@ let chunkScanT=0,lastCellX=1e9,lastCellZ=1e9; // сканы чанков — н�
 function loop(now){
   requestAnimationFrame(loop);
   const frameT0=performance.now(); // отдельная метка: rAF-время может отставать на секунды-политивс
-  const dt=clamp((now-last)/1000,0.001,0.05);
+  const rdt=Math.max(0.0001,(now-last)/1000); // v51: реальная дельта кадра — кламп dt физически не давал FPS-счётчику показать ниже 20
+  const dt=clamp(rdt,0.001,0.05);
   last=now;
   const [kx,kz]=keyVector();
   const [gx,gz,glx,glz]=gamepadVector();
@@ -3493,11 +3541,11 @@ function loop(now){
   const jsMs=performance.now()-frameT0; // работа JS за кадр (до отдачи команд GPU)
   jsAvg=jsAvg*0.92+jsMs*0.08;
   lastCalls=renderer.info.render.calls;lastTris=renderer.info.render.triangles;
-  fpsFrames++;fpsTime+=dt;
+  fpsFrames++;fpsTime+=rdt; // v51: считаем по реальной дельте — честный FPS на слабых устройствах
   if(fpsTime>=0.5){
     const f=fpsFrames/fpsTime;
     fpsAvg=fpsAvg*0.6+f*0.4;
-    if(CFG.fps)el.fpsHud.textContent='FPS: '+Math.round(f)+' · JS '+Math.round(jsAvg*10)/10+'мс · '+lastCalls+' calls · '+Math.round(lastTris/1000)+'k tris';
+    if(CFG.fps)el.fpsHud.textContent='FPS: '+Math.round(f)+' · JS '+Math.round(jsAvg*10)/10+'мс · '+lastCalls+' calls · '+Math.round(lastTris/1000)+'k tris · '+BW+'×'+BH;
     fpsFrames=0;fpsTime=0;
   }
 }
