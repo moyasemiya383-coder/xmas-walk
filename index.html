@@ -168,7 +168,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v58';
+const GAME_VERSION='v59';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -948,7 +948,45 @@ function fountain(B,x,z,rng){
 // Треугольная призма (фронтон)
 const TRI=(()=>{const g=new THREE.CylinderGeometry(1,1,1,3);g.rotateZ(Math.PI/2);g.rotateX(-Math.PI/2);return g;})();
 // Монументальное здание (для гранд-площади), фасад смотрит на +z
-function monumental(B,cx,cz,rng){
+// ═══════════ МОНУМЕНТАЛЬНЫЕ ЗДАНИЯ (v59) ═══════════
+// Реестр GRAND_TYPES: 10 типов, обращение по id/name. Тип здания детерминирован
+// по ячейке (rng2(ix,iz,сид)), поэтому каждое здание одного типа всегда стоит
+// на своём месте при любом перестроении чанка. Оформление — в стиле бывшего
+// монументального здания: камень, колонны, светящиеся арки-окна, снежные карнизы,
+// купола, гирлянды, баннеры с именем. Столкновения: каждый корпус — отдельный
+// aabb (дворы/проходы остаются проходимыми), во дворах regSpot для пешеходов
+// и ёлки (firTree сам ставит свой aabb и регистрируется в B.trees).
+// ── общие детали фасадов ──
+function gBase(B,cx,cz,w,d){ // цоколь со ступенью по периметру
+  push(B.solid,BOX,0xb0a488,cx,0.5,cz,0,w,1.0,d);
+  push(B.solid,BOX,0xbfb294,cx,1.35,cz,0,w-1.4,0.7,d-1.4);
+}
+function gCornice(B,cx,cz,w,d,y){push(B.solid,BOX,0xcabf9e,cx,y,cz,0,w+0.6,0.6,d+0.6);}
+function gSnowCornice(B,cx,cz,w,d,y){push(B.solid,BOX,SNOW_TOP,cx,y+0.45,cz,0,w+0.8,0.25,d+0.8);}
+function gWinZ(B,cx,y,z,n,step,w,h){for(let i=0;i<n;i++)push(B.emi,BOX,0xffe2ae,cx-(n-1)/2*step+i*step,y,z,0,w,h,0.06);}
+function gWinX(B,cx,y,cz,n,step,w,h){for(let i=0;i<n;i++)push(B.emi,BOX,0xffd9a8,cx,y,cz-(n-1)/2*step+i*step,0,0.06,h,w);}
+function gColsRow(B,x0,x1,y,h,z,n){for(let i=0;i<n;i++)push(B.solid,CYL6,0xe4d8b8,x0+(x1-x0)*i/(n-1),y,z,0,0.45,h,0.45);}
+function gDome(B,cx,y,cz,r,col){
+  push(B.solid,SPH,col,cx,y,cz,0,r,r*0.85,r);
+  push(B.solid,CYL5,0xd8ccaa,cx,y+r*0.8,cz,0,0.16,r*0.6,0.16);
+  push(B.solid,SPH,0xffd86a,cx,y+r*0.8+r*0.6,cz,0,0.38,0.38,0.38);
+  pt(B,cx,y+r*0.8+r*0.6,cz,0xffd86a,2.8);
+}
+function gFlag(B,x,y,z,rng){ // флагшток с рождественским флагом
+  push(B.solid,CYL5,0x8a8a96,x,y+1.3,z,0,0.06,2.6,0.06);
+  push(B.solid,BOX,pick([0xc43a3a,0x2e7a4a],rng),x+0.55,y+2.2,z,0,1.1,0.6,0.05);
+  pt(B,x,y+2.7,z,0xffe08a,1.0);
+}
+function gBanner(B,cx,y,cz,name,bg){ // баннер с именем здания (кэш текстур)
+  addBanner(B,cx,y,cz,0,Math.max(6,name.length*1.15),1.5,name,bg,'#ffe2ae');
+  pt(B,cx,y+1.25,cz,0xffd86a,1.6);
+}
+function gYard(B,cx,cz,rng,trees,spots){ // территория здания: ёлки + точки пешеходов
+  for(const [tx,tz] of trees) firTree(B,cx+tx,cz+tz,rand2(rng,0.9,1.3),rng,true);
+  for(const [sx,sz] of spots) regSpot(B,cx+sx,cz+sz,'yard',1.2,1.2);
+}
+// ── 1. МУЗЕЙ ── бывшее монументальное здание (оформление не тронуто)
+function bMuseum(B,cx,cz,rng){
   push(B.solid,BOX,0xb0a488,cx,0.5,cz,0,19,1.0,13);
   push(B.solid,BOX,0xbfb294,cx,1.3,cz,0,17,0.8,11.5);
   push(B.solid,BOX,0xd2c4a0,cx,5.6,cz,0,15,7.6,9.5);
@@ -970,7 +1008,6 @@ function monumental(B,cx,cz,rng){
   push(B.solid,CYL5,0xd8ccaa,cx,15.2,cz,0,0.3,2.4,0.3);
   push(B.solid,SPH,0xffd86a,cx,16.9,cz,0,0.5,0.5,0.5);
   pt(B,cx,16.9,cz,0xffd86a,4.0);
-  // арки-окна с подсветкой со всех сторон
   for(let i=0;i<7;i++){
     const px=cx-6.75+i*2.25;
     push(B.emi,BOX,0xffe2ae,px,4.8,cz+4.78,0,1.0,2.4,0.06);
@@ -989,8 +1026,248 @@ function monumental(B,cx,cz,rng){
   garland(B,cx-8.5,1.9,cz+6.6,cx+8.5,1.9,cz+6.6,0.2,0.7,rng,FEST);
   anchor(B,cx,6,cz+6);
   aabb(B,cx,cz,9.5,6.75);
-  // баннер "С РОЖДЕСТВОМ"
   addBanner(B,cx,12.4,cz+5.6,0,8,1.6,'С РОЖДЕСТВОМ!','#7a1f2e','#ffe2ae');
+  // v59: передняя территория музея — ёлки и пешеходы (как у остальных grand-зданий)
+  gYard(B,cx,cz,rng,[[-8.2,8.2],[8.2,8.2]],[[0,8.4],[-4.2,9.2],[4.2,9.2]]);
+}
+// ── 2. ТЕАТР ── широкие кулисы, полукруглый портик, огни рампы
+function bTheater(B,cx,cz,rng){
+  gBase(B,cx,cz-1,20,11);
+  push(B.solid,BOX,0xd2c4a0,cx,4.35,cz-1,0,19,6,10);
+  gCornice(B,cx,cz-1,19,10,7.7);
+  gSnowCornice(B,cx,cz-1,19,10,7.7);
+  for(let i=0;i<7;i++){ // полукруглый портик (дуга к улице)
+    const a=-1.22+i*(2.44/6);
+    push(B.solid,CYL6,0xe4d8b8,cx+Math.sin(a)*4.6,5.2,cz+3.5+Math.cos(a)*4.6,0,0.45,7.6,0.45);
+  }
+  push(B.solid,BOX,0xbfb294,cx,7.55,cz+3.5,0,12.5,0.7,1.0); // антаблемент над портиком
+  gBanner(B,cx,9.0,cz+4.4,'ТЕАТР','#5a1f3e');
+  gWinZ(B,cx,4.4,cz-6.05,5,2.6,1.2,2.4);
+  gWinX(B,cx+9.55,4.4,cz-1,3,2.2,1.2,2.4); gWinX(B,cx-9.55,4.4,cz-1,3,2.2,1.2,2.4);
+  for(let i=0;i<9;i++){ // огни рампы по дуге
+    const a=-1.15+i*(2.3/8);
+    pt(B,cx+Math.sin(a)*5.5,1.7,cz+3.5+Math.cos(a)*5.5,pick(FEST,rng),0.42);
+  }
+  garland(B,cx-4.0,8.2,cz+7.2,cx,8.6,cz+8.2,0.12,0.5,rng,FEST);
+  garland(B,cx,8.6,cz+8.2,cx+4.0,8.2,cz+7.2,0.12,0.5,rng,FEST);
+  gFlag(B,cx-9.8,8.0,cz+3.8,rng); gFlag(B,cx+9.8,8.0,cz+3.8,rng);
+  anchor(B,cx,6,cz+4);
+  aabb(B,cx,cz-1,9.7,5.7);
+  gYard(B,cx,cz,rng,[[-7.6,7.4],[7.6,7.4]],[[0,8.2],[-4,9.2],[4,9.2]]);
+}
+// ── 3. ХРАМ ── неф с апсидой, звонница с золотым куполом и крестом
+function bChurch(B,cx,cz,rng){
+  gBase(B,cx,cz-1,10,16);
+  push(B.solid,BOX,0xd8cdb0,cx,1.35+3.5,cz-1,0,9,7,15);
+  push(B.solid,TRI,0xcabf9e,cx,8.35,cz+6.5,0,9,2.6,3.4);   // фронтон
+  push(B.solid,TRI,0xcabf9e,cx,8.35,cz-8.5,Math.PI,9,2.6,3.4);
+  push(B.solid,BOX,SNOW_TOP,cx,9.55,cz-1,0,0.7,0.3,15.4);  // снег на коньке
+  push(B.solid,CYL6,0xcfc3a2,cx,1.35+2.5,cz-9.6,0,2.8,5,2.8); // апсида
+  push(B.solid,SPH,0x8a8478,cx,5.1,cz-9.6,0,2.8,1.8,2.8);
+  gWinZ(B,cx,5.2,cz+6.55,3,2.6,1.0,2.8);
+  gWinX(B,cx+4.55,5.2,cz-1,3,3.2,1.0,2.8); gWinX(B,cx-4.55,5.2,cz-1,3,3.2,1.0,2.8);
+  // звонница
+  push(B.solid,BOX,0xcfc3a2,cx+5.9,1.35+5.5,cz+4,0,4,11,4);
+  gCornice(B,cx+5.9,cz+4,4,4,7.35);
+  push(B.emi,BOX,0xffd9a8,cx+5.9,6.2,cz+6.05,0,1.4,1.8,0.06); // арка звона
+  gDome(B,cx+5.9,9.6,cz+4,2.0,0xd8b84a);
+  push(B.solid,BOX,0xffd86a,cx+5.9,13.6,cz+4,0,0.12,1.3,0.12);
+  push(B.solid,BOX,0xffd86a,cx+5.9,13.9,cz+4,0,0.6,0.12,0.12);
+  pt(B,cx+5.9,13.9,cz+4,0xffd86a,2.2);
+  garland(B,cx-4.6,2.2,cz+7.6,cx+4.6,2.2,cz+7.6,0.2,0.6,rng,FEST);
+  anchor(B,cx,6,cz+4);
+  aabb(B,cx,cz-1,4.6,8.1); aabb(B,cx+5.9,cz+4,2.1,2.1); aabb(B,cx,cz-9.6,2.9,2.0);
+  gYard(B,cx,cz,rng,[[-6.4,7.6],[6.0,7.9]],[[-2.6,8.4],[2.8,8.4],[0.2,6.8]]);
+}
+// ── 4. ВОКЗАЛ ── стеклянная крыша-арка, башня с часами
+function bStation(B,cx,cz,rng){
+  gBase(B,cx,cz-2,17,12);
+  push(B.solid,BOX,0xd2c4a0,cx,1.35+3.4,cz-2,0,16,6.8,11);
+  gCornice(B,cx,cz-2,16,11,8.3);
+  for(let i=0;i<3;i++){ // стеклянная арка крыши (ступенчатая)
+    push(B.emi,BOX,0xbfe4ff,cx,9.1+i*0.55,cz-2,0,13-i*4.4,0.5,10.6-i*1.4);
+    push(B.solid,BOX,SNOW_TOP,cx,9.42+i*0.55,cz-2,0,13.4-i*4.4,0.22,11-i*1.4);
+  }
+  for(const fx of[-6.4,0,6.4]){ // арки входов
+    push(B.solid,BOX,0xbfb294,cx+fx-1.5,3.1,cz+3.6,0,1.2,3.6,0.8);
+    push(B.solid,BOX,0xbfb294,cx+fx+1.5,3.1,cz+3.6,0,1.2,3.6,0.8);
+    push(B.solid,BOX,0xbfb294,cx+fx,5.2,cz+3.6,0,4.2,0.9,0.8);
+    push(B.emi,BOX,0xffe2ae,cx+fx,3.2,cz+3.98,0,1.7,2.6,0.06);
+  }
+  // башня с часами
+  push(B.solid,BOX,0xcabf9e,cx,1.35+5.6,cz-6.2,0,5,11.2,5);
+  gCornice(B,cx,cz-6.2,5,5,7.5);
+  push(B.emi,CIRC,0xffe9b0,cx,9.6,cz-3.63,0,1.5,1.5,1); // циферблат
+  push(B.emi,CIRC,0xffe9b0,cx,9.6,cz-8.77,Math.PI,1.5,1.5,1);
+  gDome(B,cx,10.6,cz-6.2,2.3,0x6fae92);
+  gWinX(B,cx+8.05,4.6,cz-2,2,2.6,1.2,2.4); gWinX(B,cx-8.05,4.6,cz-2,2,2.6,1.2,2.4);
+  gBanner(B,cx,10.6,cz+3.0,'ВОКЗАЛ','#1f3e5a');
+  garland(B,cx-8.2,8.9,cz+4.4,cx+8.2,8.9,cz+4.4,0.25,0.7,rng,FEST);
+  anchor(B,cx,6,cz+4);
+  aabb(B,cx,cz-2,8.1,6.1); aabb(B,cx,cz-6.2,2.6,2.6);
+  gYard(B,cx,cz,rng,[[-7.4,7.6],[7.4,7.6]],[[0,8.6],[-4.4,9.6],[4.4,9.6]]);
+}
+// ── 5. РАТУША ── П-образная: задний корпус + два крыла, башня, двор внутри
+function bTownhall(B,cx,cz,rng){
+  // задний корпус
+  gBase(B,cx,cz-5.5,20,6);
+  push(B.solid,BOX,0xd2c4a0,cx,1.35+3.1,cz-5.5,0,19,6.2,5);
+  gCornice(B,cx,cz-5.5,19,5,7.6); gSnowCornice(B,cx,cz-5.5,19,5,7.6);
+  gWinZ(B,cx,4.2,cz-2.95,6,2.6,1.1,2.2);
+  // башня по центру заднего корпуса
+  push(B.solid,BOX,0xcabf9e,cx,1.35+6.4,cz-5.5,0,5.4,12.8,5.4);
+  gCornice(B,cx,cz-5.5,5.4,5.4,8.3);
+  push(B.emi,CIRC,0xffe9b0,cx,10.6,cz-2.72,0,1.3,1.3,1);
+  gDome(B,cx,11.2,cz-5.5,2.2,0x8a4a3a);
+  // боковые крылья (П открыта к улице)
+  for(const qx of[-1,1]){
+    gBase(B,cx+qx*7.2,cz+0.5,6,12);
+    push(B.solid,BOX,0xd2c4a0,cx+qx*7.2,1.35+2.9,cz+0.5,0,5,5.8,11);
+    gCornice(B,cx+qx*7.2,cz+0.5,5,11,7.2); gSnowCornice(B,cx+qx*7.2,cz+0.5,5,11,7.2);
+    gWinZ(B,cx+qx*7.2,4.2,cz+6.05,2,2.4,1.1,2.2);
+    gWinX(B,cx+qx*9.75,4.2,cz+0.5,3,2.6,1.1,2.2);
+  }
+  gBanner(B,cx,7.2,cz-2.6,'РАТУША','#2e5a3e');
+  // двор внутри П: ёлки, фонарики-точки, места пешеходов
+  garland(B,cx-6.8,7.0,cz+0.5,cx,7.6,cz+0.5,0.15,0.6,rng,FEST);
+  garland(B,cx,7.6,cz+0.5,cx+6.8,7.0,cz+0.5,0.15,0.6,rng,FEST);
+  for(let i=0;i<4;i++){const a=i/4*TAU+0.8;pt(B,cx+Math.cos(a)*2.2,2.2,cz+0.5+Math.sin(a)*2.6,pick(FEST,rng),0.5);}
+  anchor(B,cx,6,cz-2);
+  aabb(B,cx,cz-5.5,10,3.1); aabb(B,cx-7.2,cz+0.5,3.1,6.1); aabb(B,cx+7.2,cz+0.5,3.1,6.1);
+  gYard(B,cx,cz,rng,[[0,2.6]],[[-2.8,1.4],[2.8,1.4],[0,5.2],[-2.8,5.2],[2.8,5.2]]);
+}
+// ── 6. УНИВЕРСИТЕТ ── Г-образный корпус с ротондой
+function bUniversity(B,cx,cz,rng){
+  gBase(B,cx,cz-5,16,6);
+  push(B.solid,BOX,0xd2c4a0,cx,1.35+3.3,cz-5,0,15,6.6,5);
+  gCornice(B,cx,cz-5,15,5,7.9); gSnowCornice(B,cx,cz-5,15,5,7.9);
+  gWinZ(B,cx,4.4,cz-2.45,5,2.4,1.1,2.3);
+  gWinZ(B,cx,4.4,cz-7.55,5,2.4,1.1,2.3);
+  // правое крыло
+  gBase(B,cx+5,cz+1.5,6,14);
+  push(B.solid,BOX,0xd2c4a0,cx+5,1.35+3.3,cz+1.5,0,5,6.6,13);
+  gCornice(B,cx+5,cz+1.5,5,13,7.9); gSnowCornice(B,cx+5,cz+1.5,5,13,7.9);
+  gWinX(B,cx+7.55,4.4,cz+1.5,3,2.8,1.1,2.3);
+  // ротонда слева-спереди
+  push(B.solid,CYL6,0xd8cdb0,cx-6,1.35+4,cz+2,0,4,8,4);
+  gCornice(B,cx-6,cz+2,8,8,9.35);
+  gColsRow(B,cx-8.6,cx-3.4,5.8,7.6,cz+5.4,5);
+  gDome(B,cx-6,9.9,cz+2,2.6,0x6fae92);
+  gBanner(B,cx,8.9,cz-1.9,'УНИВЕРСИТЕТ','#3e2e5a');
+  gFlag(B,cx+7.6,7.9,cz+7.6,rng);
+  anchor(B,cx,6,cz);
+  aabb(B,cx,cz-5,8.1,3.1); aabb(B,cx+5,cz+1.5,3.1,7.1); aabb(B,cx-6,cz+2,4.3,4.3);
+  gYard(B,cx,cz,rng,[[-1.4,6.6]],[[1.6,6.8],[-2.2,3.4],[2.4,3.0],[0.2,8.8]]);
+}
+// ── 7. ДВОРЕЦ ── самое большое: U-образный корпус во всю ячейку, купол, фонтан
+function bPalace(B,cx,cz,rng){
+  // задний корпус во всю ширину (до тротуаров)
+  gBase(B,cx,cz-5.5,22,5.5);
+  push(B.solid,BOX,0xd2c4a0,cx,1.35+3.9,cz-5.5,0,21,7.8,4.5);
+  gCornice(B,cx,cz-5.5,21,4.5,9.1); gSnowCornice(B,cx,cz-5.5,21,4.5,9.1);
+  gWinZ(B,cx,4.8,cz-2.7,7,2.4,1.1,2.5);
+  // центральный купол
+  push(B.solid,BOX,0xcabf9e,cx,1.35+5.4,cz-5.5,0,7,10.8,6.5);
+  gCornice(B,cx,cz-5.5,7,6.5,9.6);
+  gDome(B,cx,12.2,cz-5.5,3.2,0x6fae92);
+  // длинные боковые крылья
+  for(const qx of[-1,1]){
+    gBase(B,cx+qx*7.6,cz+1.5,7,14);
+    push(B.solid,BOX,0xd2c4a0,cx+qx*7.6,1.35+3.4,cz+1.5,0,6,6.8,13);
+    gCornice(B,cx+qx*7.6,cz+1.5,6,13,8.1); gSnowCornice(B,cx+qx*7.6,cz+1.5,6,13,8.1);
+    gWinX(B,cx+qx*10.65,4.6,cz+1.5,3,3.0,1.1,2.4);
+    gWinZ(B,cx+qx*7.6,4.6,cz+8.05,2,2.4,1.1,2.4);
+    gFlag(B,cx+qx*10.4,8.4,cz+7.2,rng);
+  }
+  gBanner(B,cx,10.8,cz-2.0,'ДВОРЕЦ','#5a1f2e');
+  // парадный двор: фонтан, ёлки, гирлянда между крыльями
+  fountain(B,cx,cz+1.5,rng);
+  garland(B,cx-9.9,8.6,cz+3.4,cx-9.9,8.6,cz+8.2,0.2,0.7,rng,FEST);
+  garland(B,cx+9.9,8.6,cz+3.4,cx+9.9,8.6,cz+8.2,0.2,0.7,rng,FEST);
+  anchor(B,cx,6,cz);
+  aabb(B,cx,cz-5.5,11,2.9); aabb(B,cx-7.6,cz+1.5,3.6,7.1); aabb(B,cx+7.6,cz+1.5,3.6,7.1);
+  gYard(B,cx,cz,rng,[[-3.8,5.8],[3.8,5.8]],[[0,5.9],[-4.6,2.9],[4.6,2.9]]);
+}
+// ── 8. БИБЛИОТЕКА ── кубический корпус с колоннадой и золотым куполом
+function bLibrary(B,cx,cz,rng){
+  gBase(B,cx,cz-2,13,13);
+  push(B.solid,BOX,0xd8cdb0,cx,1.35+4,cz-2,0,12,8,12);
+  gCornice(B,cx,cz-2,12,12,9.5); gSnowCornice(B,cx,cz-2,12,12,9.5);
+  gColsRow(B,cx-4.6,cx+4.6,5.7,7.4,cz+3.6,6);
+  push(B.solid,BOX,0xbfb294,cx,9.6,cz+3.6,0,11,0.8,0.9);
+  gWinX(B,cx+6.05,4.6,cz-2,3,2.6,1.1,2.4); gWinX(B,cx-6.05,4.6,cz-2,3,2.6,1.1,2.4);
+  gWinZ(B,cx,4.6,cz-8.05,4,2.2,1.1,2.4);
+  gDome(B,cx,10.4,cz-2,2.5,0xd8b84a);
+  gBanner(B,cx,10.9,cz+2.6,'БИБЛИОТЕКА','#2e4a5a');
+  garland(B,cx-5.4,2.3,cz+5.4,cx+5.4,2.3,cz+5.4,0.2,0.6,rng,FEST);
+  anchor(B,cx,6,cz+2);
+  aabb(B,cx,cz-2,6.6,6.6);
+  gYard(B,cx,cz,rng,[[-6.6,6.8],[6.6,6.8]],[[0,7.6],[-4,8.8],[4,8.8]]);
+}
+// ── 9. ЦИРК ── круглый корпус с куполом и флагом
+function bCircus(B,cx,cz,rng){
+  gBase(B,cx,cz-1,14.4,14.4);
+  push(B.solid,CYL6,0xd2b98a,cx,1.35+3.2,cz-1,0,6.8,6.4,6.8);
+  push(B.solid,CONE6,0xc43a3a,cx,9.4,cz-1,0,7.4,3.4,7.4);
+  push(B.solid,CONE6,SNOW_TOP,cx,10.6,cz-1,0,4.4,1.6,4.4);
+  push(B.solid,CYL5,0xd8ccaa,cx,11.6,cz-1,0,0.14,1.4,0.14);
+  push(B.solid,BOX,0xc43a3a,cx+0.5,12.1,cz-1,0,1.0,0.55,0.05);
+  pt(B,cx,12.4,cz-1,0xffe08a,2.2);
+  for(let i=0;i<10;i++){ // окантовка окон по кругу
+    const a=i/10*TAU;
+    push(B.emi,BOX,0xffe2ae,cx+Math.sin(a)*6.86,4.6,cz-1+Math.cos(a)*6.86,a,1.0,2.2,0.06);
+  }
+  for(let i=0;i<4;i++){ // гирлянда по кругу между 4 точками
+    const a0=i/4*TAU,a1=(i+1)/4*TAU;
+    garland(B,cx+Math.sin(a0)*7.3,7.6,cz-1+Math.cos(a0)*7.3,cx+Math.sin(a1)*7.3,7.6,cz-1+Math.cos(a1)*7.3,0.25,0.55,rng,FEST);
+  }
+  anchor(B,cx,6,cz+2);
+  aabb(B,cx,cz-1,7.1,7.1);
+  gYard(B,cx,cz,rng,[[-8.6,6.4],[8.6,6.4]],[[0,8.8],[-6.4,8.0],[6.4,8.0]]);
+}
+// ── 10. ПАССАЖ ── длинная галерея со стеклянными сводами и витринами
+function bGallery(B,cx,cz,rng){
+  gBase(B,cx,cz-2,22,8);
+  push(B.solid,BOX,0xd2c4a0,cx,1.35+2.6,cz-2,0,21,5.2,7);
+  gCornice(B,cx,cz-2,21,7,6.9);
+  for(let i=0;i<3;i++){ // стеклянные своды-ступени
+    push(B.emi,BOX,0xbfe4ff,cx,7.2+i*0.5,cz-2,0,19-i*6.2,0.45,6.6-i*1.2);
+    push(B.solid,BOX,SNOW_TOP,cx,7.5+i*0.5,cz-2,0,19.4-i*6.2,0.2,7-i*1.2);
+  }
+  for(const fx of[-8.4,0,8.4]){ // входы-арки
+    push(B.solid,BOX,0xbfb294,cx+fx-1.3,2.7,cz+1.6,0,1.1,2.8,0.7);
+    push(B.solid,BOX,0xbfb294,cx+fx+1.3,2.7,cz+1.6,0,1.1,2.8,0.7);
+    push(B.emi,BOX,0xffe2ae,cx+fx,2.6,cz+1.98,0,1.5,2.2,0.06);
+  }
+  for(let i=0;i<7;i++){ // витрины
+    const px=cx-9+i*3;
+    if(Math.abs(px-(cx-8.4))<1.8||Math.abs(px-cx)<1.8||Math.abs(px-(cx+8.4))<1.8)continue;
+    push(B.emi,BOX,0xffd9a8,px,2.9,cz+1.55,0,2.0,2.0,0.06);
+  }
+  gBanner(B,cx,8.4,cz+2.4,'ПАССАЖ','#5a4a1f');
+  garland(B,cx-10.2,7.4,cz+2.4,cx+10.2,7.4,cz+2.4,0.3,0.7,rng,FEST);
+  for(const fx of[-11.2,11.2]) gFlag(B,cx+fx,6.9,cz+2.2,rng);
+  anchor(B,cx,5,cz+2);
+  aabb(B,cx,cz-2,11,4.1);
+  gYard(B,cx,cz,rng,[[-8.4,7.0],[8.4,7.0]],[[-4.4,8.4],[0,9.0],[4.4,8.4],[-8.8,8.8],[8.8,8.8]]);
+}
+// ── реестр: обращение по id/name, выбор по сиду ячейки ──
+const GRAND_TYPES=[
+  {id:'museum',    name:'Музей',       build:bMuseum},
+  {id:'theater',   name:'Театр',       build:bTheater},
+  {id:'church',    name:'Храм',        build:bChurch},
+  {id:'station',   name:'Вокзал',      build:bStation},
+  {id:'townhall',  name:'Ратуша',      build:bTownhall},
+  {id:'university',name:'Университет', build:bUniversity},
+  {id:'palace',    name:'Дворец',      build:bPalace},
+  {id:'library',   name:'Библиотека',  build:bLibrary},
+  {id:'circus',    name:'Цирк',        build:bCircus},
+  {id:'gallery',   name:'Пассаж',      build:bGallery},
+];
+// slot 0 — главный квартал региона (qx1qz0), slot 1 — второй квартал (qx0qz1, 50%)
+function grandBuilding(B,ox,oz,ix,iz,rng,slot){
+  const gi=Math.floor(rng2(ix,iz,slot===0?5858:5859)()*GRAND_TYPES.length);
+  GRAND_TYPES[gi].build(B,ox,oz-3.5,rng);
 }
 // Сцена для выступлений
 function stage(B,cx,cz,rng){
@@ -1262,18 +1539,23 @@ function buildGrand(B,ox,oz,ix,iz,rng){
     }
     anchor(B,tx,10,tz);
   } else if(qx===1&&qz===0){
-    monumental(B,ox,oz-3.5,rng);
+    // v59: монументальные здания — 10 типов (реестр GRAND_TYPES), каждый со своим именем
+    grandBuilding(B,ox,oz,ix,iz,rng,0);
   } else if(qx===0&&qz===0){
     stage(B,ox-3.5,oz,rng);
   } else {
-    gazebo(B,ox,oz,rng);
+    // v59: во втором «городском» квадранте — 50% ещё одно большое здание, иначе беседка
+    if(rng2(ix,iz,5859)()<0.5) grandBuilding(B,ox,oz,ix,iz,rng,1);
+    else gazebo(B,ox,oz,rng);
   }
   // палаточные ряды по свободным местам
   const treeQ=(ix&1)===1&&(iz&1)===1;
   const monQ=(ix&1)===1&&(iz&1)===0;
   const stageQ=(ix&1)===0&&(iz&1)===0;
+  // v59: квадрант (0,1) теперь может быть зданием (слот 1) — палатки там не ставим
+  const bldQ=(ix&1)===0&&(iz&1)===1&&rng2(ix,iz,5859)()<0.5;
   let spots;
-  if(treeQ||monQ) spots=[];
+  if(treeQ||monQ||bldQ) spots=[];
   else if(stageQ) spots=[[0,7],[6.5,7],[-6.5,7],[6.5,-7],[-6.5,-7]];
   else spots=[[6.5,0],[-6.5,6.5],[0,6.5],[0,-6.5],[-6.5,0],[6.5,6.5],[6.5,-6.5],[-6.5,-6.5]];
   let placed=0;
