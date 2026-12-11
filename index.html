@@ -168,7 +168,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v67';
+const GAME_VERSION='v68';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -1152,8 +1152,9 @@ function bTheater(B,cx,cz,rng){
 function bChurch(B,cx,cz,rng){
   gBase(B,cx,cz-1,10,16);
   push(B.solid,BOX,0xd8cdb0,cx,1.35+3.5,cz-1,0,9,7,15);
-  // v67: фронтоны убраны
-  push(B.solid,BOX,SNOW_TOP,cx,9.55,cz-1,0,0.7,0.3,15.4);  // снег на коньке
+  // v68: вместо балки-конька (висела между фронтонами) — двускатная крыша над нефом
+  push(B.solid,TRI,0x8a8478,cx,9.25,cz-1,Math.PI/2,15.4,1.8,6.12); // v68: крыша, основание на y=8.35 (верх нефа), свес ±0.8 по X, ±0.2 по Z
+  push(B.solid,BOX,SNOW_TOP,cx,11.12,cz-1,0,0.6,0.22,15.5); // v68: снег на коньке крыши (apex y=11.05)
   // v64: апсида — гладкая, на своём цоколе (в v63 висела над землёй вне цоколя корпуса)
   gBase(B,cx,cz-11.0,7,7);
   push(B.solid,CYL20,0xcfc3a2,cx,1.35+2.5,cz-11.0,0,2.8,5,2.8);
