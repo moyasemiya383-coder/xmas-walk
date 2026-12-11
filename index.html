@@ -168,7 +168,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v57';
+const GAME_VERSION='v58';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -335,6 +335,14 @@ function push(list,geo,color,x,y,z,ry,sx,sy,sz){
   }
   g.setAttribute('color',new THREE.BufferAttribute(arr,3));
   list.push(g);
+}
+// v58: push без far-отсечения — для мелких деталей, которые не должны теряться в дальнем слое:
+// голова фонаря (0.14–0.16) вырезалась порогом 2.2, а столб (2.8–3.8) выживал → вокруг площадей и базара
+// голые «палки в воздухе». Голова — сфера ~50 трис, её пропуск ничего не экономил, а вид портил.
+function pushNC(list,geo,color,x,y,z,ry,sx,sy,sz){
+  const fm=farMode;farMode=0;
+  push(list,geo,color,x,y,z,ry,sx,sy,sz);
+  farMode=fm;
 }
 // То же, но с полным Эйлером (rx,ry,rz) — для машин и пешеходов (динамика, без far-отсечения).
 // Позволяет запекать статичные части car/ped в 1-2 меша вместо ~30 — минус сотни draw calls.
@@ -547,7 +555,7 @@ function smallLamp(B,x,z){
     x=s[0];z=s[1];
   }
   push(B.solid,CYL5,0x2a3a30,x,1.54,z,0,0.07,2.8,0.07);
-  push(B.emi,SPH,WARM,x,3.04,z,0,0.14,0.14,0.14);
+  pushNC(B.emi,SPH,WARM,x,3.04,z,0,0.14,0.14,0.14); // v58: голова фонаря не отсекается в дальнем слое
   pt(B,x,3.14,z,WARM,2.7);
   poolLight(B,x,z,3.4,0x4a3c22);
   anchor(B,x,2.8,z);
@@ -594,8 +602,8 @@ function lampPost(B,x,z,rng){
   }
   // основание от высоты тротуара (0.19), а не дороги
   push(B.solid,CYL5,0x2a3a30,x,2.09,z,0,0.09,3.8,0.09);
-  push(B.solid,CYL5,0x2a3a30,x,3.99,z,0,0.22,0.18,0.22);
-  push(B.emi,SPH,WARM,x,4.04,z,0,0.16,0.16,0.16);
+  pushNC(B.solid,CYL5,0x2a3a30,x,3.99,z,0,0.22,0.18,0.22); // v58: шляпка и голова — без far-отсечения
+  pushNC(B.emi,SPH,WARM,x,4.04,z,0,0.16,0.16,0.16);
   poolLight(B,x,z,5.5,0x5a4929);
   pt(B,x,4.14,z,WARM,3.1);
   pt(B,x,4.14,z,WARM2,1.3);
