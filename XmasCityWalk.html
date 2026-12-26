@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v104';
+const GAME_VERSION='v105';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -1012,12 +1012,14 @@ function hashN1(x,z,s){
   return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v;
 }
 function smooth01(t){t=t<0?0:t>1?1:t;return t*t*(3-2*t);}
-// ═══════════════ v72: РЕДКИЙ ГОРНЫЙ РЕЛЬЕФ ═══════════════
+// ═══════════════ v105: НЕСКОЛЬКО ПОДЪЁМОВ/СПУСКОВ, ГОРОД ПРОДОЛЖАЕТСЯ ═══════════════
 // Высота задана только в узлах сетки улиц (на перекрёстках). Между узлами — плавная
 // интерполяция с «полкой»: в полосе улицы (±12 м от оси) высота зависит ТОЛЬКО от
 // координаты вдоль улицы. Поэтому поперёк дороги и тротуара уклона нет вообще,
-// а вдоль — дорога идёт вверх/вниз. Горы — редкие одиночные массивы с пологими
-// склонами (без острых гребней и обрывов): высоты сглажены по сетке узлов.
+// а вдоль — дорога идёт вверх/вниз. Вместо редких больших гор — 3 шумовые «ступени»
+// (22–78 м): район на возвышенности, район в низине, между ними чанк-подъём или
+// чанк-спуск. Перепад на квартал мал — дорога остаётся проезжей, здания ставятся
+// только на ровных ступенях (cellGrade), а не на самом склоне.
 const POPAD=12/CELL;                 // половина ширины «полки» улицы (в долях клетки)
 const RNC=new Map(), NNC=new Map();
 function nodeKey(i,j){return (i+50000)*100003+(j+50000);}
@@ -1029,13 +1031,19 @@ function rawNodeH(i,j){
   const a=hashN1(x*0.0115+3.1,z*0.0115+8.7,701);
   const b=hashN1(x*0.0115*2.6+19.5,z*0.0115*2.6+2.3,702);
   const V=a*0.86+b*0.14;
-  // v73: горы вдвое чаще (порог 0.865 вместо 0.89) и разной крутизны:
-  // амплитуда 90..390 м выбирается крупным шумом — где-то пологие всхолмления,
-  // где-то крутые склоны (на крутых зданий не ставим, см. cellGrade).
+  // v105: НЕ один редкий холм — несколько подъёмов/спусков, и город продолжается.
+  // «Горы» как один массив убраны: 3 шумовые «ступени» (амплитуда 22–78 м), каждая со
+  // своим порогом — высота в городе меняется несколько раз: район наверху, район внизу,
+  // между ними чанк-подъём или чанк-спуск. Перепад на квартал мал — дорога проезжая;
+  // здания ставятся только на ровных ступенях (cellGrade≤0.05), не на самом склоне.
   const A=hashN1(x*0.0052+41.3,z*0.0052+17.9,703);
-  // амплитуда 65..245 м: пологие всхолмления и крутые склоны вперемешку,
-  // но перепад на один квартал ограничен так, чтобы дорога оставалась проезжей
-  const h=(65+180*A)*smooth01((V-0.861)/0.12);
+  const r1=hashN1(x*0.013+7.1,z*0.013+13.4,711);
+  const r2=hashN1(x*0.013*1.7+2.9,z*0.013*1.7+5.6,712);
+  const r3=hashN1(x*0.013*2.3+19.0,z*0.013*2.3+9.2,713);
+  const t1=smooth01((r1-0.55)/0.10);
+  const t2=smooth01((r2-0.57)/0.10);
+  const t3=smooth01((r3-0.59)/0.10);
+  const h=(22+56*A)*(t1+t2+t3)/3;
   RNC.set(k,h); return h;
 }
 function sm1Node(i,j){
@@ -1648,9 +1656,8 @@ function buildAlley(B,ox,oz,rng){
     const qx=nx*(hw+0.22),qz=nz*(hw+0.22);
     const y=4.7+0.5*Math.sin(k*1.35);
     garland(B,b[0]-qx,y,b[1]-qz,b[0]+qx,y,b[1]+qz,0.52,0.6,rng,FEST);
-    if(k%3===0){
-      pt(B,b[0]+qx,3.5,b[1]+qz,WARM,2.1); pt(B,b[0]+qx,3.5,b[1]+qz,WARM2,1.0);
-      pt(B,b[0]-qx,3.5,b[1]-qz,WARM,2.1); pt(B,b[0]-qx,3.5,b[1]-qz,WARM2,1.0);
+    if((CFG.lightN|0)>=6&&k%6===0){ // v105: бра в кривых переулках — редко и только при высоком «Динамические света»
+      pt(B,b[0]+qx,3.5,b[1]+qz,WARM,1.4); pt(B,b[0]-qx,3.5,b[1]-qz,WARM,1.4);
     }
     if(k%4===0){
       withGround(b[0]+qx*0.8,b[1]+qz*0.8,()=>{
@@ -3687,8 +3694,30 @@ function roadClosed(axis,k,seg){
   return out;
 }
 // ось переулка внутри полосы: плавные изгибы ±2 м, у соседних улиц — по-разному
-function alleyC(u,k){
-  return 1.35*Math.sin(u*0.05+k*1.7)+0.65*Math.sin(u*0.13+k*0.9);
+function alleyC(u,k){ return alleyBy(stripRunId("z",k,Math.round(u/CELL)),u); }
+  function alleyBy(rid,u){ return 1.35*Math.sin(u*0.05+rid*1.7)+0.65*Math.sin(u*0.13+rid*0.9); }
+// v105: stable run-id per closed series (axis+block+start) — consecutive segments of one
+// series share the id, so the alley curve doesn't restart at every 44 m segment.
+// negative for 'x' axis, positive for 'z' — the two axes never mix.
+function stripRunId(axis,k,seg){
+  const blk=Math.floor(seg/5);
+  const h=hash2i(axis==='x'?913:917,k*7919+blk*131,5151);
+  const len=3+((h>>>10)%3);
+  const st=blk*5+((h>>>14)%(6-len));
+  return (axis==='x'?-1:1)*(Math.abs(k)*9973+blk*4027+st*23+len);
+}
+// v105: at a corner where BOTH axes have closed series, the alley TURNS (joins into one)
+// instead of forking into two parallel alleys that cross the road. Returns the axis of the
+// "main" alley at this corner: the one whose series is longer (tie → smaller |id|, stable).
+function stripJoinAxis(x,z){
+  const kz=Math.round((x-22)/CELL), sgx=Math.round(z/CELL);
+  const kx=Math.round((z-22)/CELL), sgz=Math.round(x/CELL);
+  const czZ=roadClosed('z',kz,sgx), czX=roadClosed('x',kx,sgz);
+  if(czZ&&czX){
+    const idZ=stripRunId('z',kz,sgx), idX=stripRunId('x',kx,sgz);
+    return Math.abs(idZ)<=Math.abs(idX)?'z':'x';
+  }
+  return czZ?'z':(czX?'x':null);
 }
 // v101: устье у торцов полосы + поперечный «мостик» у перекрёстка, когда соседняя полоса тоже застроена.
 // x,z — точка на устье (в пределах STRIP_MOUTH от угла квартала); axis,k,seg — сама полоса.
@@ -3714,6 +3743,7 @@ function stripWalk(x,z){
   if(Math.abs(x-rx0)<=8.15){
     const sg=Math.round(z/CELL), ez=Math.abs(z-sg*CELL);
     if(ez<=13.95&&roadClosed('z',kx,sg)){
+      if(stripJoinAxis(x,z)==='x')return 1;          // v105: угол двух закрытых серий — соединяющий проход (поворот переулка)
       if(Math.abs(x-(rx0+alleyC(z,kx)))<=ALLEY_HW+0.20)return 1;
       if(ez>=13.95-STRIP_MOUTH)return 1;
     }
@@ -3722,6 +3752,7 @@ function stripWalk(x,z){
   if(Math.abs(z-rz0)<=8.15){
     const sg=Math.round(x/CELL), ex=Math.abs(x-sg*CELL);
     if(ex<=13.95&&roadClosed('x',kz,sg)){
+      if(stripJoinAxis(x,z)==='z')return 1;          // v105: соединяющий проход
       if(Math.abs(z-(rz0+alleyC(x,kz)))<=ALLEY_HW+0.20)return 1;
       if(ex>=13.95-STRIP_MOUTH)return 1;
     }
@@ -3771,15 +3802,16 @@ function buildStrip(B,ox,oz,axis,k,seg,rng,ownAlley){
       else gFlat(B,ALLEY_COL,p[0],0.105,p[1],du+0.14,2*ALLEY_HW+0.6);
     }
   }
-  // убранство: от своей стены до оси переулка холодная гирлянда и бра лунного света
+  // v105: свет в переулках убран по максимуму — осталась только холодная гирлянда.
+  // бра (pt ALLEY_PT) включаются только при высоком «Динамические света» (CFG.lightN>=8) — ползунок производительности.
+  const lG=(CFG.lightN|0)>=8&&(Math.abs(k*7+Math.round(uu*0.1))%2===0);
   for(const r of row){
     for(const t of[0.3,0.72]){
       const uu=r[0]+(r[1]-r[0])*t, c=alleyC(uu,k);
       const y=4.5+0.45*Math.sin(uu*0.16+k*2.1);
       const a=W(r[2],uu), b=W(c,uu);
       garland(B,a[0],y,a[1],b[0],y,b[1],0.42,0.55,rng,ALLEY_GARLAND);
-      const l=W(r[2]+(c-r[2])*0.03,uu);
-      pt(B,l[0],3.3,l[1],ALLEY_PT,1.6); pt(B,l[0],3.3,l[1],0x8fb8e0,0.7);
+      if(lG){ const l=W(r[2]+(c-r[2])*0.03,uu); pt(B,l[0],3.3,l[1],ALLEY_PT,1.6); }
     }
   }
 }
