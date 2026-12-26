@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v100';
+const GAME_VERSION='v101';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -3627,6 +3627,9 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
 // между перекрёстками (один чанк); закрываются серии по 3–5 отрезков подряд, поэтому
 // фронт домов тянется на 132–220 м, а переулок внутри него петляет.
 const CLOSE_P=0.34;        // v98: доля «пятёрок» отрезков, которые пробуем застроить (было 0.12 → ≈3–4%, теперь ≈9–10% всех отрезков)
+// v101: поперечные проходы — у каждого перекрёстка, где обе соседние полосы застроены,
+// оставляем «мостик» 2.8 м между устьями, чтобы переулки можно было пересекать поперёк.
+const STRIP_CROSS=2.8;
 const STRIP_FACADE=7.4;     // фасад ряда — 7.4 м от оси бывшей дороги (0.6 м от бордюра)
 const ALLEY_HW=1.8;         // половина ширины переулка (3.6 м)
 const STRIP_MOUTH=2.75;     // устье у торцов полосы: вход в переулок с тротуара
@@ -3683,7 +3686,23 @@ function roadClosed(axis,k,seg){
 function alleyC(u,k){
   return 1.35*Math.sin(u*0.05+k*1.7)+0.65*Math.sin(u*0.13+k*0.9);
 }
-// Ходить по переулку и через его устье у торцов полосы
+// v101: устье у торцов полосы + поперечный «мостик» у перекрёстка, когда соседняя полоса тоже застроена.
+// x,z — точка на устье (в пределах STRIP_MOUTH от угла квартала); axis,k,seg — сама полоса.
+function stripCross(x,z,axis,k,seg){
+  if(!roadClosed(axis,k,seg))return false;
+  // только у самого торца (угол квартала), не посреди переулка
+  const u0=seg*CELL-14, u1=seg*CELL+14;
+  const rc=k*CELL+22;
+  const u=axis==='z'?z:x;
+  if(u<u0+1.1||u>u1-1.1)return false;
+  // соседняя полоса за тем же перекрёстком: та же ось, следующий k, тот же seg
+  const nk=axis==='z'?k+1:k-1;
+  if(!roadClosed(axis,nk,seg))return false;
+  // ширина мостика: 2.8 м поперёк переулка у самого устья
+  const cx=axis==='z'?x:rc, cz=axis==='z'?rc:z;
+  const hw=STRIP_CROSS/2;
+  return (axis==='z'?Math.abs(z-(rc+alleyC(x,k))):Math.abs(x-(rc+alleyC(z,k))))<=hw+0.25;
+}
 function stripWalk(x,z){
   const kx=Math.round((x-22)/CELL), rx0=kx*CELL+22;
   if(Math.abs(x-rx0)<=8.15){
@@ -4641,6 +4660,8 @@ function navSurface(x,z){
   // пешеходные улицы: проезжая часть тоже пешеходная
   if(rx<=13.9&&isPedX(kx,Math.round(z/CELL)))return 1;
   if(rz<=13.9&&isPedZ(kz,Math.round(x/CELL)))return 1;
+// v101: поперечный «мостик» у перекрёстка, когда обе соседние полосы застроены — по нему можно пересечь переулок поперёк.
+  if(stripCross(x,z,'z',kx,sg)||stripCross(x,z,'x',kz,sg))return 1;
   // v95: переулки в застроенных полосах и их устья у торцов
   if(stripWalk(x,z))return 1;
   // v96: застроенная полоса между устьями, вне переулка — непроходима (для navSurface и A*)
@@ -4661,7 +4682,10 @@ function roadStripAt(x,z){
   }
   return false;
 }
-  if(roadStripAt(x,z))return 0;
+// v101: если обе полосы у перекрёстка застроены — устье становится «мостиком» 2.8 м поперёк, чтобы переулки пересекались.
+  // (иначе ряд домов соседней полосы перекрывает вход в перпендикулярный переулок)
+  const crossOK=stripCross(x,z,ax,kk,sg);
+  if(crossOK)return 1; // проходимо поперёк у самого торца
   return 0;
 }
 // v96: застроенная полоса между устьями, вне переулка — непроходима (вызывается из navSurface)
