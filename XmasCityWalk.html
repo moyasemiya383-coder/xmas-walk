@@ -3699,10 +3699,12 @@ function stripCross(x,z,axis,k,seg){
   const rc=k*CELL+22;
   const u=axis==='z'?z:x;
   if(u<u0+1.1||u>u1-1.1)return false;
+  // не внутри бокса дома: если точка в стене — мостик не спасает, это стена
+  if(navBlocked(x,z,0.34))return false;
   // соседняя полоса за тем же перекрёстком: та же ось, следующий k, тот же seg
   const nk=axis==='z'?k+1:k-1;
   if(!roadClosed(axis,nk,seg))return false;
-  // ширина мостика: 2.8 м поперёк переулка у самого устья
+  // ширина мостика: 2.8 м поперёк переулка у самого устья (не вдоль стены)
   const cx=axis==='z'?x:rc, cz=axis==='z'?rc:z;
   const hw=STRIP_CROSS/2;
   return (axis==='z'?Math.abs(z-(rc+alleyC(x,k))):Math.abs(x-(rc+alleyC(z,k))))<=hw+0.25;
@@ -4665,10 +4667,13 @@ function navSurface(x,z){
   if(rx<=13.9&&isPedX(kx,Math.round(z/CELL)))return 1;
   if(rz<=13.9&&isPedZ(kz,Math.round(x/CELL)))return 1;
 // v101: поперечный «мостик» у перекрёстка, когда обе соседние полосы застроены — по нему можно пересечь переулок поперёк.
-  if(stripCross(x,z,'z',kx,sg)||stripCross(x,z,'x',kz,sg))return 1;
+  const sgZ=Math.round(z/CELL), sgX=Math.round(x/CELL);
+  if(stripCross(x,z,'z',kx,sgZ)||stripCross(x,z,'x',kz,sgX))return 1;
   // v95: переулки в застроенных полосах и их устья у торцов
   if(stripWalk(x,z))return 1;
   // v96: застроенная полоса между устьями, вне переулка — непроходима (для navSurface и A*)
+  return roadStripAt(x,z)?0:1;
+}
 function roadStripAt(x,z){
   const kx=Math.round((x-22)/CELL), rx0=kx*CELL+22;
   if(Math.abs(x-rx0)<=8.15){
@@ -4687,29 +4692,7 @@ function roadStripAt(x,z){
   return false;
 }
 // v101: если обе полосы у перекрёстка застроены — устье становится «мостиком» 2.8 м поперёк, чтобы переулки пересекались.
-  // (иначе ряд домов соседней полосы перекрывает вход в перпендикулярный переулок)
-  const crossOK=stripCross(x,z,ax,kk,sg);
-  if(crossOK)return 1; // проходимо поперёк у самого торца
-  return 0;
-}
-// v96: застроенная полоса между устьями, вне переулка — непроходима (вызывается из navSurface)
-function roadStripAt(x,z){
-  const kx=Math.round((x-22)/CELL), rx0=kx*CELL+22;
-  if(Math.abs(x-rx0)<=8.15){
-    const sg=Math.round(z/CELL), ez=Math.abs(z-sg*CELL);
-    if(ez<=13.95&&roadClosed('z',kx,sg)){
-      if(!(Math.abs(x-(rx0+alleyC(z,kx)))<=ALLEY_HW+0.20)&&!(ez>=13.95-STRIP_MOUTH))return true;
-    }
-  }
-  const kz=Math.round((z-22)/CELL), rz0=kz*CELL+22;
-  if(Math.abs(z-rz0)<=8.15){
-    const sg=Math.round(x/CELL), ex=Math.abs(x-sg*CELL);
-    if(ex<=13.95&&roadClosed('x',kz,sg)){
-      if(!(Math.abs(z-(rz0+alleyC(x,kz)))<=ALLEY_HW+0.20)&&!(ex>=13.95-STRIP_MOUTH))return true;
-    }
-  }
-  return false;
-}
+// (уже учтено в navSurface через stripCross; здесь не дублируем)
 // препятствие с запасом под радиус пешехода
 function navBlocked(x,z,m){
   const R=m===undefined?0.34:m;
