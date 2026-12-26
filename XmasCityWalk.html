@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v99';
+const GAME_VERSION='v100';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -3631,6 +3631,23 @@ const STRIP_FACADE=7.4;     // фасад ряда — 7.4 м от оси быв
 const ALLEY_HW=1.8;         // половина ширины переулка (3.6 м)
 const STRIP_MOUTH=2.75;     // устье у торцов полосы: вход в переулок с тротуара
 const stripCache=new Map();
+// v100: пологий уклон — по нему идёт ровная «полка»-дорога, на ней можно застраивать.
+// крутой уклон (>0.09) — дорога сама идёт в гору/вниз, застраивать её нельзя.
+function stripGradeOk(axis,k,seg){
+  const u0=seg*CELL-14, u1=seg*CELL+14;
+  const rc=k*CELL+22;
+  let maxg=0;
+  for(let t=0;t<=4;t++){
+    const u=u0+(u1-u0)*t/4;
+    const x=axis==='z'?rc:u, z=axis==='z'?u:rc;
+    const e=0.9;
+    const gx=(terrainH(x+e,z)-terrainH(x-e,z))/(2*e);
+    const gz=(terrainH(x,z+e)-terrainH(x,z-e))/(2*e);
+    const gl=Math.hypot(gx,gz);
+    if(gl>maxg)maxg=gl;
+  }
+  return maxg<=0.09; // v100: порог «ровного участка» внутри склона
+}
 function roadClosed(axis,k,seg){
   const key=(axis==='x'?'x':'z')+k+','+seg;
   const cv=stripCache.get(key);
@@ -3653,6 +3670,7 @@ function roadClosed(axis,k,seg){
         const cx2=axis==='z'?k+d2:q, cz2=axis==='z'?q:k+d2;
         if(cellType(cx2,cz2)==='grand')ok=false;              // площадь с монументом не застраиваем
         else if(cellGrade(cx2,cz2)>0.14)ok=false;             // слишком крутой уклон
+        else if(!stripGradeOk(axis,k,q))ok=false;              // v100: дорога идёт в гору — не застраиваем
       }
     }
     out=ok;
@@ -3778,13 +3796,18 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     const kkc=horiz?(dx>0?ix:ix-1):(dz>0?iz:iz-1);
     const sgc=horiz?iz:ix;
     const cls=!ped&&roadClosed(axc,kkc,sgc);
-    if(ped){
+    // v100: ровный участок внутри склона — застраиваем как обычную полосу, но дома
+    // ставятся на рельеф (withGround), поэтому ряд не «висит» и не «тонет».
+    // Крутой отрезок (stripGradeOk=false) закрывается roadClosed целиком — здесь асфальт.
+    if(cls&&stripGradeOk(axc,kkc,sgc)){
+      buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
+    } else if(cls){
+      // v100: застроить нельзя (крутой уклон) — оставляем проезжую часть, но без
+      // пешеходного перехода (устья переулка нет — переход через крутой склон опасен)
+      if(horiz) gTex(B,GT_ROADA,rx,0.06,rz,8,28,dx>0?0:Math.PI,1,1);
+      else gTex(B,GT_ROADB,rx,0.06,rz,8,28,dz>0?-Math.PI/2:Math.PI/2,1,1);
+    } else if(ped){
       gFlat(B,0x82849a,rx,0.10,rz,horiz?8:28,horiz?28:8);
-      for(let gx=0;gx<2;gx++)for(let gz=0;gz<6;gz++){
-        const tx=horiz?rx-2+gx*4:rx-11.25+gz*4.5;
-        const tz=horiz?rz-11.25+gz*4.5:rz-2+gx*4;
-        gFlat(B,(gx+gz)%2?0x8a8ca0:0x7a7c92,tx,0.12,tz,horiz?4:4.5,horiz?4.5:4);
-      }
       for(const p2 of(horiz?[[0,-7],[0,7]]:[[-7,0],[7,0]])){
         withGround(rx+p2[0],rz+p2[1],()=>{
           push(B.solid,BOX,0x6a5a44,rx+p2[0],0.35,rz+p2[1],0,1.4,0.7,1.4);
@@ -3795,7 +3818,8 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
       if(horiz){const bx=rx+dx*3,bz=rz+rand2(rng,-6,6);withGround(bx,bz,()=>bench(B,bx,bz,Math.PI/2,rng));}
       else {const bx=rx+rand2(rng,-6,6),bz=rz+dz*3;withGround(bx,bz,()=>bench(B,bx,bz,0,rng));}
     } else if(cls){
-      // v95: асфальта нет — на своей половине полосы ряд домов, между рядами переулок.
+      // v95/v100: асфальта нет — на своей половине полосы ряд домов, между рядами переулок.
+      // (Крутой отрезок сюда не попадает — он обработан выше как асфальт.)
       // Покрытие и убранство переулка ставит «нижняя» ячейка пары, чтобы не было дублей.
       buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
     } else {
