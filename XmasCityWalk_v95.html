@@ -4619,7 +4619,44 @@ function navSurface(x,z){
   if(rz<=13.9&&isPedZ(kz,Math.round(x/CELL)))return 1;
   // v95: переулки в застроенных полосах и их устья у торцов
   if(stripWalk(x,z))return 1;
+  // v96: застроенная полоса между устьями, вне переулка — непроходима (для navSurface и A*)
+function roadStripAt(x,z){
+  const kx=Math.round((x-22)/CELL), rx0=kx*CELL+22;
+  if(Math.abs(x-rx0)<=8.15){
+    const sg=Math.round(z/CELL), ez=Math.abs(z-sg*CELL);
+    if(ez<=13.95&&roadClosed('z',kx,sg)){
+      if(!(Math.abs(x-(rx0+alleyC(z,kx)))<=ALLEY_HW+0.20)&&!(ez>=13.95-STRIP_MOUTH))return true;
+    }
+  }
+  const kz=Math.round((z-22)/CELL), rz0=kz*CELL+22;
+  if(Math.abs(z-rz0)<=8.15){
+    const sg=Math.round(x/CELL), ex=Math.abs(x-sg*CELL);
+    if(ex<=13.95&&roadClosed('x',kz,sg)){
+      if(!(Math.abs(z-(rz0+alleyC(x,kz)))<=ALLEY_HW+0.20)&&!(ex>=13.95-STRIP_MOUTH))return true;
+    }
+  }
+  return false;
+}
+  if(roadStripAt(x,z))return 0;
   return 0;
+}
+// v96: застроенная полоса между устьями, вне переулка — непроходима (вызывается из navSurface)
+function roadStripAt(x,z){
+  const kx=Math.round((x-22)/CELL), rx0=kx*CELL+22;
+  if(Math.abs(x-rx0)<=8.15){
+    const sg=Math.round(z/CELL), ez=Math.abs(z-sg*CELL);
+    if(ez<=13.95&&roadClosed('z',kx,sg)){
+      if(!(Math.abs(x-(rx0+alleyC(z,kx)))<=ALLEY_HW+0.20)&&!(ez>=13.95-STRIP_MOUTH))return true;
+    }
+  }
+  const kz=Math.round((z-22)/CELL), rz0=kz*CELL+22;
+  if(Math.abs(z-rz0)<=8.15){
+    const sg=Math.round(x/CELL), ex=Math.abs(x-sg*CELL);
+    if(ex<=13.95&&roadClosed('x',kz,sg)){
+      if(!(Math.abs(z-(rz0+alleyC(x,kz)))<=ALLEY_HW+0.20)&&!(ex>=13.95-STRIP_MOUTH))return true;
+    }
+  }
+  return false;
 }
 // препятствие с запасом под радиус пешехода
 function navBlocked(x,z,m){
@@ -5737,6 +5774,8 @@ function buildCarMesh(rng){
 function isRoadSeg(axis,k,seg){
   if(axis==='x'?isPedX(k,seg):isPedZ(k,seg))return false;
   if(roadClosed(axis,k,seg))return false;   // v95: улица застроена — проезда нет
+  // v96: серия закрытых отрезков целиком непроходима для машин (не только точка спавна)
+  if(roadClosed(axis,k,seg-1)||roadClosed(axis,k,seg+1))return false;
   if(k%2===0){
     if(axis==='x'){ if(regionType(k/2,Math.floor(seg/2)))return false; }
     else{ if(regionType(Math.floor(seg/2),k/2))return false; }
