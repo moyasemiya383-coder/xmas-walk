@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v101';
+const GAME_VERSION='v102';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -3633,6 +3633,10 @@ const STRIP_CROSS=2.8;
 const STRIP_FACADE=7.4;     // фасад ряда — 7.4 м от оси бывшей дороги (0.6 м от бордюра)
 const ALLEY_HW=1.8;         // половина ширины переулка (3.6 м)
 const STRIP_MOUTH=2.75;     // устье у торцов полосы: вход в переулок с тротуара
+// v102: нуар-переулок — тёмная брусчатка, холодный свет, редкие бра, иней на стенах.
+const ALLEY_COL=0x4a4e5c;   // тёмно-синяя брусчатка вместо серой 0x8a8ca0
+const ALLEY_GARLAND=0x2e3a5a; // холодная гирлянда (синий полутон) вместо тёплой FEST
+const ALLEY_PT=0xcfe0ff;    // холодный лунный свет бра вместо WARM
 const stripCache=new Map();
 // v100: пологий уклон — по нему идёт ровная «полка»-дорога, на ней можно застраивать.
 // крутой уклон (>0.09) — дорога сама идёт в гору/вниз, застраивать её нельзя.
@@ -3757,23 +3761,23 @@ function buildStrip(B,ox,oz,axis,k,seg,rng,ownAlley){
     }
     u+=L+0.25;
   }
-  if(ownAlley){ // покрытие переулка по его кривой
+  if(ownAlley){ // покрытие переулка по его кривой — нуар: тёмная брусчатка, холодный свет
     const NS=11,du=(u1-u0)/NS;
     for(let s=0;s<NS;s++){
       const uu=u0+(s+0.5)*du, c=alleyC(uu,k), p=W(c,uu);
-      if(axis==='z')gFlat(B,0x8a8ca0,p[0],0.105,p[1],2*ALLEY_HW+0.6,du+0.14);
-      else gFlat(B,0x8a8ca0,p[0],0.105,p[1],du+0.14,2*ALLEY_HW+0.6);
+      if(axis==='z')gFlat(B,ALLEY_COL,p[0],0.105,p[1],2*ALLEY_HW+0.6,du+0.14);
+      else gFlat(B,ALLEY_COL,p[0],0.105,p[1],du+0.14,2*ALLEY_HW+0.6);
     }
   }
-  // убранство: от своей стены до оси переулка гирлянда и бра на стене
+  // убранство: от своей стены до оси переулка холодная гирлянда и бра лунного света
   for(const r of row){
     for(const t of[0.3,0.72]){
       const uu=r[0]+(r[1]-r[0])*t, c=alleyC(uu,k);
       const y=4.5+0.45*Math.sin(uu*0.16+k*2.1);
       const a=W(r[2],uu), b=W(c,uu);
-      garland(B,a[0],y,a[1],b[0],y,b[1],0.42,0.55,rng,FEST);
+      garland(B,a[0],y,a[1],b[0],y,b[1],0.42,0.55,rng,ALLEY_GARLAND);
       const l=W(r[2]+(c-r[2])*0.03,uu);
-      pt(B,l[0],3.3,l[1],WARM,2.1); pt(B,l[0],3.3,l[1],WARM2,1.0);
+      pt(B,l[0],3.3,l[1],ALLEY_PT,1.6); pt(B,l[0],3.3,l[1],0x8fb8e0,0.7);
     }
   }
 }
