@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v103';
+const GAME_VERSION='v104';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -4671,8 +4671,9 @@ function navSurface(x,z){
   if(stripCross(x,z,'z',kx,sgZ)||stripCross(x,z,'x',kz,sgX))return 1;
   // v95: переулки в застроенных полосах и их устья у торцов
   if(stripWalk(x,z))return 1;
-  // v96: застроенная полоса между устьями, вне переулка — непроходима (для navSurface и A*)
-  return roadStripAt(x,z)?0:1;
+  // v104: застроенная полоса между устьями, вне переулка/мостика — стена (3), не «просто 0»
+  if(roadStripAt(x,z))return 3;
+  return 1;
 }
 function roadStripAt(x,z){
   const kx=Math.round((x-22)/CELL), rx0=kx*CELL+22;
@@ -4721,6 +4722,7 @@ function navCellType(gx,gz){
     }
   }
   const v=(s&&!navBlocked(px2,pz2,0.34))?s:0;
+  if(v===1&&roadStripAt(x,z))return 3; // v104: застроенная полоса вне устья/мостика — стена для A*
   if(navCache.size>120000)navCache.clear();
   navCache.set(key,v);
   return v;
@@ -4872,10 +4874,12 @@ function navFindPath(sx,sz,tx,tz,opt){
       const ni=(nz-navGZ0)*navW+(nx-navGX0);
       const ct=navGrid[ni];
       if(!ct)continue;
+      if(ct===3)continue; // v104: застроенная полоса между устьями — ни пройти, ни диагонально срезать
       if(k>=4){
         const a=navGrid[(cz-navGZ0)*navW+(nx-navGX0)];
         const b2=navGrid[(nz-navGZ0)*navW+(cx-navGX0)];
         if(!a||!b2)continue;
+        if(a===3||b2===3)continue; // v104: диагональ через стену домов запрещена
       }
       let step=(k<4?1:1.41421)*(ct===2?1.7:1);
       // другие пешеходы — часть планирования: платим за клетку в момент прибытия туда.
