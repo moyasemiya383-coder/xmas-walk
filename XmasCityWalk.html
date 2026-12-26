@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v97';
+const GAME_VERSION='v98';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -3626,7 +3626,7 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
 // два ряда домов, а между ними остаётся узкий витьевaтый переулок. Отрезок — это 44 м
 // между перекрёстками (один чанк); закрываются серии по 3–5 отрезков подряд, поэтому
 // фронт домов тянется на 132–220 м, а переулок внутри него петляет.
-const CLOSE_P=0.12;        // доля «пятёрок» отрезков, которые пробуем застроить (выходит ≈3–4% всех отрезков)
+const CLOSE_P=0.34;        // v98: доля «пятёрок» отрезков, которые пробуем застроить (было 0.12 → ≈3–4%, теперь ≈9–10% всех отрезков)
 const STRIP_FACADE=7.4;     // фасад ряда — 7.4 м от оси бывшей дороги (0.6 м от бордюра)
 const ALLEY_HW=1.8;         // половина ширины переулка (3.6 м)
 const STRIP_MOUTH=2.75;     // устье у торцов полосы: вход в переулок с тротуара
