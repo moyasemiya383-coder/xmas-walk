@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v98';
+const GAME_VERSION='v99';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -5774,13 +5774,23 @@ function buildCarMesh(rng){
 function isRoadSeg(axis,k,seg){
   if(axis==='x'?isPedX(k,seg):isPedZ(k,seg))return false;
   if(roadClosed(axis,k,seg))return false;   // v95: улица застроена — проезда нет
-  // v96: серия закрытых отрезков целиком непроходима для машин (не только точка спавна)
+  // v96/v99: серия закрытых отрезков целиком непроходима для машин (не только точка спавна)
   if(roadClosed(axis,k,seg-1)||roadClosed(axis,k,seg+1))return false;
   if(k%2===0){
     if(axis==='x'){ if(regionType(k/2,Math.floor(seg/2)))return false; }
     else{ if(regionType(Math.floor(seg/2),k/2))return false; }
   }
   return true;
+}
+// v99: расстояние до ближайшего застроенного отрезка впереди по ходу машины (для разворота ДО стены)
+function roadClosedAhead(c){
+  const axis=c.axis,k=c.k,dir=c.dir;
+  const seg=Math.floor((c.pos+22)/CELL);
+  for(let s=1;s<=6;s++){
+    const sg=seg+dir*s;
+    if(roadClosed(axis,k,sg)||roadClosed(axis,k,sg-1)||roadClosed(axis,k,sg+1))return (sg*CELL+22-c.pos)*dir;
+  }
+  return Infinity;
 }
 function roadEndDist(c){
   const seg=Math.floor((c.pos+22)/CELL);
@@ -5801,7 +5811,7 @@ function carTilt(c){
 }
 function respawnCar(c,near){
   const rng=Math.random;
-  c.stuck=0;c.uT=0;c.revT=0;
+  c.stuck=0;c.uT=0;c.revT=0;c.uTn=0;
   let best=null,bestScore=-1;
   for(let t=0;t<40;t++){
     const axis=rng()<0.5?'x':'z';
@@ -5826,7 +5836,8 @@ function respawnCar(c,near){
       const px=p.P.g.position.x,pz=p.P.g.position.z;
       if(Math.abs(px-wx)<4.4&&Math.abs(pz-wz)<6.4){dMin=0;break;}
     }
-    if(isRoadSeg(axis,k,seg)&&dMin>=9){best={axis,k,dir,lane,pos,speed};break;}
+    // v99: не спавнить машину в/перед застроенным отрезком или его соседом (выезд закрыт)
+    if(isRoadSeg(axis,k,seg)&&dMin>=9&&!roadClosed(axis,k,seg-1)&&!roadClosed(axis,k,seg+1)&&!roadClosed(axis,k,seg)){best={axis,k,dir,lane,pos,speed};break;}
     if(dMin>bestScore){bestScore=dMin;best={axis,k,dir,lane,pos,speed};}
   }
   c.axis=best.axis;c.k=best.k;c.dir=best.dir;c.lane=best.lane;c.pos=best.pos;c.speed=best.speed;c.v=best.speed;
@@ -5955,7 +5966,9 @@ function updateCars(dt){
       }
     }
     const reD=roadEndDist(c);
+    const rca=roadClosedAhead(c);
     if(reD<20)aRoad=reD-2.4;
+    if(rca<34&&rca>0){aRoad=Math.min(aRoad,rca-6.5);perpBlock=true;}
     if(c.xYield&&c.xDist!==undefined){
       perpBlock=true;
       if(c.xDist-2.5<aCar)aCar=c.xDist-2.5;
@@ -6001,7 +6014,7 @@ function updateCars(dt){
       c.uT+=dt;
       if(c.uT>1.2){ // v95: в тупике между застроенными отрезками после третьего разворота — на новое место
         c.dir=-c.dir;c.uT=0;c.uTn=(c.uTn||0)+1;
-        if(c.uTn>3){c.uTn=0;respawnCar(c,false);continue;}
+        if(c.uTn>2){c.uTn=0;respawnCar(c,false);continue;} // v99: два разворота достаточно, потом респавн
       }
     } else c.uT=0;
     if(touch||(cTouch&&cTouchA))c.v=Math.min(c.v,0);
