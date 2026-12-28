@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v118';
+const GAME_VERSION='v119';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -4103,10 +4103,12 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     if(cls&&stripGradeOk(axc,kkc,sgc)){
       buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
     } else if(cls){
-      // v100: застроить нельзя (крутой уклон) — оставляем проезжую часть, но без
-      // пешеходного перехода (устья переулка нет — переход через крутой склон опасен)
-      if(horiz) gTex(B,GT_ROADA,rx,0.06,rz,8,28,dx>0?0:Math.PI,1,1);
-      else gTex(B,GT_ROADB,rx,0.06,rz,8,28,dz>0?-Math.PI/2:Math.PI/2,1,1);
+      // v118: застроенная серия (roadClosed=true) — асфальта НЕТ даже на крутом отрезке
+      // (по правилу «на чанке со зданиями только брусчатка»). Крутой отрезок в серии —
+      // часть переулка, мостится buildStrip как все (withGround ставит дома на рельеф).
+      // Застроить «криво» нельзя только если cellGrade>0.14 — но туда roadClosed не
+      // закрывает серию вовсе (ok=false в roadClosed), сюда такой отрезок не попадает.
+      buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
     } else if(ped){
       gFlat(B,0x82849a,rx,0.10,rz,horiz?8:28,horiz?28:8);
       for(const p2 of(horiz?[[0,-7],[0,7]]:[[-7,0],[7,0]])){
@@ -4139,9 +4141,12 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     const lx=sx>0?ix:ix-1, lz=sz>0?iz:iz-1;
     if(juncFilled(lx,lz))continue;   // v113: пятно занято переулком (мостовая + дома)
     if(px&&pz){ gFlat(B,0x82849a,cx,0.10,cz,8,8); continue; }
-    // v115: двор между переулками — если обе полосы у этого угла застроены (устья сходятся),
-    // угол это часть мощёного двора, а не асфальт перекрёстка. Замащиваем брусчаткой.
-    if(alTouchZ(iz,ix)&&alTouchX(ix,iz)){ gTexRect(B,GT_PAVC,cx-4,0.062,cz-4,cx+4,cz+4,0.107,true,ALLEY_PAV_T); continue; }
+    // v118: асфальт на угле ТОЛЬКО если все 4 полосы у угла — настоящие дороги
+    // (!cls). Если хоть одна полоса у угла закрыта (застроена, двор, заход переулка)
+    // — угол это часть мощёного двора/переулка: брусчатка, асфальта в застроенном
+    // чанке быть не должно ни на угле, ни на полосе.
+    const anyClosed=(sx2,sz2)=>{const ax2=sx2!==0?'z':'x';let kk2,sg2;if(ax2==='z'){kk2=sz2>0?iz:iz-1;sg2=ix;}else{kk2=sx2>0?ix:ix-1;sg2=iz;}return !ped&&roadClosed(ax2,kk2,sg2);};
+    if(anyClosed(1,0)||anyClosed(-1,0)||anyClosed(0,1)||anyClosed(0,-1)||(alTouchZ(iz,ix)&&alTouchX(ix,iz))){ gTexRect(B,GT_PAVC,cx-4,0.062,cz-4,cx+4,cz+4,0.107,true,ALLEY_PAV_T); continue; }
     gTex(B,GT_ASPHC,cx,0.062,cz,8,8,0,1,1);
   }
   // v110: перекрёсток двух переулков — мощёный «пятак» с фонарём
@@ -5682,19 +5687,19 @@ function pedAI(p,dt){
   const probe=clamp(dd+0.35,0.5,1.7);
   p.avoidT=Math.max(0,(p.avoidT||0)-dt);
   if(p.avoidT<=0)p.avoidSide=0;
-  // другие пешеходы участвуют в движении: человек впереди вплотную — не виляем и не толкаемся,
-  // а стоим на месте и ждём, как юнит с перекрытым проходом
-  let blocked=false, slowCap=0;
-  // v117: столкновение пешеходов — ОБА останавливаются на случайное время до 1.5 с
-  // и ищут новый маршрут. Это ЕДИНСТВЕННЫЙ механизм остановки при столкновении;
-  // все «массовые остановки» (stand на 2-7 с, blacklist на 15-25 с, crowd>MAX → stand)
-  // удалены — группа больше не запирает ни перекрёсток, ни переулок.
+  // v119 ПОЛНАЯ ревизия остановок пешеходов: НИКАКОГО тающеrgo торможения в толпе.
+  // Раньше «p.spd-=dt*6 при pedAhead» морозил ВСЮ группу каскадом (впереди замедлился →
+  // задний теряет spd → сам стал «медленным впереди» → цепная реакция → стоят повсюду).
+  // Теперь: впереди кто-то — идём с его скоростью (slowCap), НЕ таем; при НАСТОЯЩЕМ
+  // контакте ≤0.55 м — оба collT 0.3-1.5 с (по требованию), после — pedNewGoal, не вечно.
+  // «массовых остановок» больше нет ни в одном месте (stand/blacklist/crowd>MAX удалены).
+  let slowCap=0;
   const coll=pedAhead(p,ux,uz,0.55);
   if(coll){
     const cT=(p.collT||0);
     if(cT<=0){p.collT=0.3+Math.random()*1.2;p.collX=coll.px;p.collZ=coll.pz;
-      if((coll.collT||0)<=0)coll.collT=0.3+Math.random()*1.2;} // v118: ОБА останавливаются до 1.5 с
-    p.spd=Math.max(0,p.spd-dt*6);if(p.collT>0)return;
+      if((coll.collT||0)<=0)coll.collT=0.3+Math.random()*1.2;} // ОБА до 1.5 с
+    if(p.collT>0){p.spd=0;p.vx=0;p.vz=0;return;}   // стоим только при контакте, не в потоке
   }else p.collT=0;
   const who=pedAhead(p,ux,uz,Math.max(1.1,probe));
   if(who&&(who.collT||0)<=0){
@@ -5731,7 +5736,6 @@ function pedAI(p,dt){
       if(!ok){slowCap=0.12;p.collT=Math.max(p.collT||0,0.3+Math.random()*1.0);blocked=false;}
     }
   }
-  if(blocked){vx=0;vz=0;slowCap=0;}
   const want=(vx||vz)?1:0;
   const tgt=want?(slowCap?Math.min(p.speed,slowCap):p.speed):0;
   p.spd+=clamp(tgt-p.spd,-dt*3.4,dt*2.8);
