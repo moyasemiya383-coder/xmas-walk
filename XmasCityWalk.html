@@ -72,7 +72,7 @@
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни…</div><div class="bar"><div id="prog"></div></div><button id="btnCopyErr" class="copy-btn" style="display:none;margin-top:10px;padding:6px 12px;font-size:13px;cursor:pointer;border-radius:6px;border:1px solid #5a6a7a;background:#2a3440;color:#e8eef5;" onclick="copyErr()">📋 Копировать текст ошибки</button></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни…</div><div class="bar"><div id="prog"></div></div><button id="btnCopyErr" style="display:none;margin-top:10px;padding:6px 12px;font-size:13px;cursor:pointer;background:#2a2e36;color:#fff;border:1px solid #555;border-radius:6px;">📋 Копировать текст ошибки</button></div>
 <input id="focusCatch" type="range" min="0" max="0" step="1" aria-hidden="true" tabindex="0">
 <div id="keyToast"></div>
 
@@ -281,36 +281,23 @@ if(__xmasStarted)return; __xmasStarted=true;
 // Показ ошибки на экране загрузки (для ТВ-боксов и старых WebView без консоли)
 function showFatal(msg){
   try{
-    showFatalUI(msg);
-  }catch(e){}
-}
-window.showFatal=showFatal;
-
-// v119: кнопка «Копировать текст ошибки» — видна только при showFatal, кладёт
-// текст в буфер обмена (navigator.clipboard с фолбэком на execCommand) и на 2 с
-// показывает подтверждение «Скопировано».
-window.__lastErr='';
-function copyErr(){
-  const t=window.__lastErr||document.getElementById('loaderMsg')&&document.getElementById('loaderMsg').textContent||'';
-  const btn=document.getElementById('btnCopyErr');
-  if(!t){if(btn)btn.textContent='⚠ Нет текста ошибки';setTimeout(()=>{if(btn)btn.textContent='📋 Копировать текст ошибки';},2000);return;}
-  const ok=()=>{if(btn){btn.textContent='✅ Скопировано';setTimeout(()=>{if(btn)btn.textContent='📋 Копировать текст ошибки';},2000);}};
-  const fail=()=>{if(btn){btn.textContent='❌ Не вышло — выделите и скопируйте вручную';setTimeout(()=>{if(btn)btn.textContent='📋 Копировать текст ошибки';},3000);}};
-  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok).catch(fail);}
-  else{try{const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();ta.setSelectionRange(0,t.length);const ok2=document.execCommand('copy');document.body.removeChild(ta);ok2?ok():fail();}catch(e){fail();}}
-}
-function showFatalUI(msg){
-  window.__lastErr=msg||'';
-  try{
+    window.__lastErr=msg;
     const ld=document.getElementById('loader');
     if(ld&&ld.classList.contains('hide'))return;
     const lm=document.getElementById('loaderMsg');
     if(lm){lm.textContent='⚠ '+msg;lm.style.whiteSpace='pre-wrap';lm.style.fontSize='13px';lm.style.maxWidth='82vw';lm.style.textAlign='center';}
     const b=document.getElementById('btnCopyErr');
-    if(b)b.style.display='inline-block';
+    if(b){b.style.display='inline-block';b.onclick=copyErr;}
   }catch(e){}
 }
-window.showFatalUI=showFatalUI;
+function copyErr(){
+  const t=window.__lastErr||'';
+  const done=()=>{const b=document.getElementById('btnCopyErr');if(b){b.textContent='✅ Скопировано';setTimeout(()=>{b.textContent='📋 Копировать текст ошибки';},2000);}};
+  try{const cl=navigator.clipboard;if(cl&&cl.writeText){cl.writeText(t).then(done).catch(()=>{tryFallbackCopy(t)&&done();});return;} }catch(e){}
+  tryFallbackCopy(t)&&done();
+}
+function tryFallbackCopy(t){try{const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();const ok=document.execCommand('copy');document.body.removeChild(ta);return ok;}catch(e){return false;}}
+window.showFatal=showFatal;
 
 // ═══════════════════ UTILS ═══════════════════
 const TAU = Math.PI*2;
@@ -363,7 +350,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v120';
+const GAME_VERSION='v121';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -4076,27 +4063,13 @@ function buildAlleyJunction(B,cx,cz,rng){
 function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   GFOLLOW=1; // v70: длинные гирлянды между объектами идут по рельефу
   buildTerrainMesh(B,ox,oz); // земля квартала — сетка по горам (под дорогами и тротуарами)
-  // v118 ПОЛНАЯ РЕВИзия покрытия: ОДИН слой на чанк, без «то дорога, то брусчатка».
-  // Раньше поверх двора рисовались 5 светлых заплаток gFlat (0xe6edfa) + ещё один слой
-  // gFlat(0xe8eef9) по периметру — они и давали «местами дорога с инвертированными
-  // цветами» поверх брусчатки. УБРАНО. Правило одно:
-  //   чанк застроен по периметру (city/res) → ВЕСЬ пол чанка (±22) = брусчатка одним
-  //   прямоугольником GT_PAVC (v117 «двор между домами» расширен со ±10 до ±22 — весь
-  //   чанк, не середина), поверх по периметру ТОЛЬКО 4 полосы тротуара swV (ниже).
-  //   Внутри чанка больше НЕТ ни травы buildTerrainMesh-заплаток, ни светлых плоскостей.
-  //   Не застроен (park/plaza/grand/bazaar) → своё покрытие рисует buildPark/buildPlaza/...,
-  //   buildGroundRoads не кладёт поверх них ни асфальт, ни брусчатку.
-  const built = type==='city'||type==='res';
-  if(built){
-    gTexRect(B,GT_PAVC,ox-22,0.07,oz-22,ox+22,oz+22,0.107,true,ALLEY_PAV_T); // весь чанк
-  }
-  const swV=GT_SW0+Math.floor(rng()*3); // вариант тротуарной плитки (только на застроенных)
-  if(built){
-    gTex(B,swV,ox,0.19,oz-SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
-    gTex(B,swV,ox,0.19,oz+SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
-    gTex(B,swV,ox-SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
-    gTex(B,swV,ox+SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
-  }
+  for(let i=0;i<5;i++)
+    gFlat(B,0xe6edfa,ox+rand2(rng,-8,8),0.03,oz+rand2(rng,-8,8),rand2(rng,1,4),rand2(rng,1,4));
+  const swV=GT_SW0+Math.floor(rng()*3); // вариант тротуарной плитки
+  gTex(B,swV,ox,0.19,oz-SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
+  gTex(B,swV,ox,0.19,oz+SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
+  gTex(B,swV,ox-SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
+  gTex(B,swV,ox+SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
   const curbCol=0x93a0b4;
   gFlat(B,curbCol,ox,0.185,oz-CURB_MID,CORE+2*SW_W,CURB_W);
   gFlat(B,curbCol,ox,0.185,oz+CURB_MID,CORE+2*SW_W,CURB_W);
@@ -4104,6 +4077,12 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   gFlat(B,curbCol,ox+CURB_MID,0.19,oz,CURB_W,CORE+2*SW_W);
   for(const sx of[-1,1])for(const sz of[-1,1])
     gFlat(B,curbCol,ox+sx*CURB_MID,0.19,oz+sz*CURB_MID,CURB_W,CURB_W);
+  gFlat(B,0xe8eef9,ox,0.192,oz-CURB_MID,CORE+2*SW_W,0.4);
+  gFlat(B,0xe8eef9,ox,0.192,oz+CURB_MID,CORE+2*SW_W,0.4);
+  gFlat(B,0xe8eef9,ox-CURB_MID,0.192,oz,CURB_W,CORE+2*SW_W);
+  gFlat(B,0xe8eef9,ox+CURB_MID,0.192,oz,CURB_W,CORE+2*SW_W);
+  for(const sx of[-1,1])for(const sz of[-1,1])
+    gFlat(B,0xe8eef9,ox+sx*CURB_MID,0.192,oz+sz*CURB_MID,0.4,0.4);
   // v113: флаги пешеходных улиц — по тем же линиям и семействам, что и roadClosed.
   // Раньше E/W-полосы смотрели в isPedX, а roadClosed('x') — в isPedX(другая линия):
   // из-за рассинхрона улица считалась «застроенной» и «пешеходной» одновременно,
@@ -4126,12 +4105,10 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     if(cls&&stripGradeOk(axc,kkc,sgc)){
       buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
     } else if(cls){
-      // v118: застроенная серия (roadClosed=true) — асфальта НЕТ даже на крутом отрезке
-      // (по правилу «на чанке со зданиями только брусчатка»). Крутой отрезок в серии —
-      // часть переулка, мостится buildStrip как все (withGround ставит дома на рельеф).
-      // Застроить «криво» нельзя только если cellGrade>0.14 — но туда roadClosed не
-      // закрывает серию вовсе (ok=false в roadClosed), сюда такой отрезок не попадает.
-      buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
+      // v100: застроить нельзя (крутой уклон) — оставляем проезжую часть, но без
+      // пешеходного перехода (устья переулка нет — переход через крутой склон опасен)
+      if(horiz) gTex(B,GT_ROADA,rx,0.06,rz,8,28,dx>0?0:Math.PI,1,1);
+      else gTex(B,GT_ROADB,rx,0.06,rz,8,28,dz>0?-Math.PI/2:Math.PI/2,1,1);
     } else if(ped){
       gFlat(B,0x82849a,rx,0.10,rz,horiz?8:28,horiz?28:8);
       for(const p2 of(horiz?[[0,-7],[0,7]]:[[-7,0],[7,0]])){
@@ -4164,35 +4141,26 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     const lx=sx>0?ix:ix-1, lz=sz>0?iz:iz-1;
     if(juncFilled(lx,lz))continue;   // v113: пятно занято переулком (мостовая + дома)
     if(px&&pz){ gFlat(B,0x82849a,cx,0.10,cz,8,8); continue; }
-    // v118: асфальт на угле ТОЛЬКО если все 4 полосы у угла — настоящие дороги
-    // (!cls). Если хоть одна полоса у угла закрыта (застроена, двор, заход переулка)
-    // — угол это часть мощёного двора/переулка: брусчатка, асфальта в застроенном
-    // чанке быть не должно ни на угле, ни на полосе.
-    const anyClosed=(sx2,sz2)=>{const ax2=sx2!==0?'z':'x';let kk2,sg2;if(ax2==='z'){kk2=sz2>0?iz:iz-1;sg2=ix;}else{kk2=sx2>0?ix:ix-1;sg2=iz;}return roadClosed(ax2,kk2,sg2);};
-    if(anyClosed(1,0)||anyClosed(-1,0)||anyClosed(0,1)||anyClosed(0,-1)||(alTouchZ(iz,ix)&&alTouchX(ix,iz))){ gTexRect(B,GT_PAVC,cx-4,0.062,cz-4,cx+4,cz+4,0.107,true,ALLEY_PAV_T); continue; }
+    // v115: двор между переулками — если обе полосы у этого угла застроены (устья сходятся),
+    // угол это часть мощёного двора, а не асфальт перекрёстка. Замащиваем брусчаткой.
+    if(alTouchZ(iz,ix)&&alTouchX(ix,iz)){ gTexRect(B,GT_PAVC,cx-4,0.062,cz-4,cx+4,cz+4,0.107,true,ALLEY_PAV_T); continue; }
     gTex(B,GT_ASPHC,cx,0.062,cz,8,8,0,1,1);
   }
   // v110: перекрёсток двух переулков — мощёный «пятак» с фонарём
   // (рисует ровно одна ячейка — та, для которой это +x/+z угол)
   buildAlleyJunction(B,ox+22,oz+22,rng);
-  // v118 ПОЛНАЯ РЕВИзия зебр: рисовать ТОЛЬКО на конкретной проезжей полосе, и
-  // НЕ рисовать на полосе, которая является устьем/заходом переулка (боковым или
-  // главным). Раньше guard смотрел центр перекрёстка (roadClosed('z',ix,iz)) и
-  // alTouchZ(iz,ix) — но боковой заход переулка лежит на СОСЕДНЕЙ полосе (kz=iz±1),
-  // поэтому зебра на дороге перед боковым заходом оставалась. Теперь:
-  //   zrOK = полоса, которую пересекает зебра ('z', iz, ix), — настоящая дорога
-  //          (isRoadSeg) И не устье ни с одной из двух сторон (alTouchZ по обеим kz)
-  //          И не пешеходный участок (pedZp/pedZm уже в !pedZp).
-  //   Если хоть одна сторона этой полосы — устье переулка (roadClosed у торца),
-  //   зебра не рисуется: там заход в переулок/двор, перехода быть не должно.
-  // Кажду полосу обслуживает одна ячейка (N/E), соседние достраивают S/W — без дублей.
-  const zrDrv = isRoadSeg('z',iz,ix) && !alTouchZ(iz,ix) && !alTouchZ(iz-1,ix) && !alMouthZ(iz,ix);
-  if(!pedZp&&zrDrv){
+  // Пешеходные переходы (зебры) — по линиям тротуаров через дорожные полосы, у перекрёстков:
+  // именно здесь авторежим и пешеходы пересекают дороги (линии x/z=44k±11.5).
+  // Каждую полосу обслуживает одна ячейка (N и E), соседние достраивают S и W — без дублей.
+  // v114: зебра не нужна на оси, в которую упирается устье переулка. alTouchZ/alTouchX
+  // проверяют застроенную СЕРИЮ у торца (откуда открывается устье), а не центр перекрёстка —
+  // раньше guard roadClosed('z',ix,iz) смотрел полосу в центре перекрёстка и устье kind=1
+  // (живая улица) не закрывал: зебра оставалась «перед брусчаткой».
+  if(!pedZp&&!roadClosed('x',iz,ix)&&!alTouchZ(iz,ix)&&!alMouthZ(iz,ix)){
     gTex(B,GT_ZEB,ox-11.5,0.095,oz+22,3,16,0,1,1);
     gTex(B,GT_ZEB,ox+11.5,0.095,oz+22,3,16,0,1,1);
   }
-  const xrDrv = isRoadSeg('x',ix,iz) && !alTouchX(ix,iz) && !alTouchX(ix-1,iz) && !alMouthX(ix,iz);
-  if(!pedXp&&xrDrv){
+  if(!pedXp&&!roadClosed('z',ix,iz)&&!alTouchX(ix,iz)&&!alMouthX(ix,iz)){
     gTex(B,GT_ZEB,ox+22,0.095,oz-11.5,3,16,Math.PI/2,1,1);
     gTex(B,GT_ZEB,ox+22,0.095,oz+11.5,3,16,Math.PI/2,1,1);
   }
@@ -5042,9 +5010,6 @@ function navCellType(gx,gz){
     }
   }
   const v=(s&&!navBlocked(px2,pz2,0.34))?s:0;
-  // v116: угловой дом переулка/двора (juncFilled) — стена для A*, иначе пешеходы
-  // прокладывают маршрут «в дом» на входе в такой участок (перекрёсток, где дом занял угол).
-  if(v===1&&juncFilled(Math.round(x/CELL),Math.round(z/CELL)))return 3;
   if(v===1&&roadStripAt(x,z))return 3; // v104: застроенная полоса вне устья/мостика — стена для A*
   if(navCache.size>120000)navCache.clear();
   navCache.set(key,v);
@@ -5075,7 +5040,7 @@ function navBuild(){
     for(let gx=0;gx<navW;gx++)navGrid[gz*navW+gx]=navCellType(navGX0+gx,wz);
   }
   navBX=player.x;navBZ=player.z;navAge=0;navDirty=false;
-  rsAge=0;        // окно сдвинулось — брони маршрутов пересчитаются по своему таймеру (0.2 с), не форсить каждый кадр
+  rsAge=1e9;      // окно сдвинулось — брони маршрутов пересчитываются на новых индексах
 }
 function navSnap(x,z,maxR){
   const gx=Math.floor(x/NAV_S),gz=Math.floor(z/NAV_S);
@@ -5209,16 +5174,21 @@ function navFindPath(sx,sz,tx,tz,opt){
       // Маршрут поэтому обходит и стоящих, и тех, кто будет здесь через пару секунд
       const oc=rsCostAt(ni,(navG[cur])*NAV_S/pSpd+0.3,pSelf);
       if(oc>0)step+=oc>=2?2.0:0.9;
-      // v116: плотность людей больше НЕ штрафуется — группа пешеходов не должна запирать
-      // ни перекрёсток, ни переулок (раньше 2.4/2.2 делали клетку с 2-3 людьми непроходимой,
-      // A* возвращал no-path, navPump ставил stand — и вся группа вставала намертво).
-      // Расходимость гарантируется боковым шагом в pedAI, а не штрафом в A*.
+      // v66: плотность людей. Кучу из трёх и больше маршрут старается обойти,
+      // а не протолкнуться через неё (себя при этом не считаем).
+      // v115: в переулке (alleySurf===1) штраф сильно снижен — иначе группа из 2-3
+      // делала бы узкий переулок непроходимым и все вставали бы намертво.
       if(crowdLayer){
         let cw=crowdLayer[ni];
         if(cw>1){
           const wx2=(nx+0.5)*NAV_S,wz2=(nz+0.5)*NAV_S;
           const qx=wx2-sx,qz=wz2-sz;
           if(qx*qx+qz*qz<=CROWD_R*CROWD_R)cw--;
+          if(cw>1){
+            const inAlley=alleySurf(wx2,wz2)===1;
+            step+=Math.min(inAlley?0.9:2.4,(cw-1)*(inAlley?0.2:0.6));
+            if(cw>=PED_CROWD_MAX)step+=inAlley?0.4:2.2;
+          }
         }
       }
       const ng=navG[cur]+step;
@@ -5459,10 +5429,10 @@ function navPump(){
       p.lastX=p.px;p.lastZ=p.pz;p.stuckT=0;p.jamT=0;p.blockT=0;
     }else{
       p.path=null;p.noPath=(p.noPath||0)+1;
-      p.bad={x:g.x,z:g.z,t:6,r:3};
+      p.bad={x:g.x,z:g.z,t:40,r:3};
       pedReleaseClaim(p);
-      // v118: маршрута нет — единый механизм: пауза до 1.5 с + новая цель. Без stand/группы.
-      pCollPauseThenGoal(p);
+      p.stage='stand';p.standLeft=2+Math.random()*3.5;p.goal=null;p.spd=0;
+      p.paceT=0;p.revN=0;p.paceX0=p.px;p.paceZ0=p.pz;
     }
   }
 }
@@ -5525,30 +5495,28 @@ function pickGoalSpot(px,pz,exc,bad,self){
   return null;
 }
 
-// v118 ЕДИНЫЙ механизм паузы+новой цели (столкновение / нет пути / нет места / тупик):
-// короткая случайная остановка до 1.5 с — и сразу новая цель (pedNewGoal). Никакого
-// stage='stand', никакого чёрного списка, никакого «стоим группой». Только это.
-function pCollPauseThenGoal(p){
-  if((p.collT||0)<=0){p.collT=0.3+Math.random()*1.2;p.spd=0;p.path=null;}
-  if(p.collT>0)return;                 // ещё пауза
-  pedNewGoal(p);                        // пауза кончилась — новый маршрут
-}
 // ── Желание нового маршрута ──
 function pedNewGoal(p){
   pedReleaseClaim(p);
   const s=pickGoalSpot(p.px,p.pz,p.goal,p.bad,p);
-  // v117: места нет — не встаём колом (это массовая остановка). Просто стоим коротко и ищем заново.
-  if(!s){pCollPauseThenGoal(p);return;}
+  if(!s){p.goal=null;p.stage='stand';p.standLeft=2+Math.random()*3;p.spd=0;p.path=null;return;}
   p.goal=s;p.goalKey=goalKeyOf(s);goalClaims.set(p.goalKey,p);
   p.stage='go';p.repaths=0;p.waitT=0;p.stuckT=0;p.jamT=0;p.spd=0;
   p.path=null;p.pi=0;p.noPath=0;p.yieldT=0;p.blockT=0;
   p.paceT=0;p.revN=0;p.paceX0=p.px;p.paceZ0=p.pz;
   navRequest(p);
 }
-// v118 «остаться на месте» удалён как механизм — его больше никто не вызывает
-// (все массовые остановки убраны в v117). Оставлен только как короткое «нет места спавна»
-// в pedNewGoal (там это не массовая остановка, а ретрай цели). Функция-заглушка:
-function pedStandHere(p){ p.goal=null;p.collT=0.3+Math.random()*1.0; }
+// «остаться на месте»: маршрут перекрыт или пешеход мечется в тесном месте
+// v115: НЕ замораживаем надолго и не чёрным списком на 25 с — группа тогда не
+// рассасывается. Просто коротко стоим (2–3 с) и сразу берём НОВУЮ цель в другой стороне.
+function pedStandHere(p,minT,maxT,blackR){
+  pedReleaseClaim(p);
+  p.goal=null;p.path=null;p.pi=0;p.spd=0;p.stage='stand';
+  p.standLeft=2+Math.random()*3;
+  p.repaths=0;p.noPath=0;p.stuckT=0;p.blockT=0;p.waitT=0;p.revN=0;p.paceT=0;
+  p.paceX0=p.px;p.paceZ0=p.pz;
+  if(blackR)p.bad={x:p.px,z:p.pz,t:6,r:blackR};   // v115: 6 с вместо 25 — место быстро освобождается
+}
 // ── Спавн ──
 function pedFindSpawn(rng){
   for(let i=0;i<26;i++){
@@ -5643,11 +5611,20 @@ function pedAI(p,dt){
   if((p.jamT||0)>0.8){p.jamT=0;p.stuckT=(p.stuckT||0)+0.9;}
   else p.jamT=Math.max(0,(p.jamT||0)-dt*0.4);
   if(p.stage==='stand'){
-    // v118: stage='stand' больше недостижим из живого кода (pedStandHere удалён как
-    // механизм массовой остановки). Если кто-то сюда всё же попал — НЕ стоим группой,
-    // сразу новая цель (это и есть «убрать все массовые остановки»).
-    p.crowdT=0;p.standLeft=0;p.spd=0;
-    pCollPauseThenGoal(p);
+    p.spd=Math.max(0,p.spd-dt*5);
+    p.standLeft-=dt;
+    p.waitT=0;p.stuckT=0;
+    // v66: стоять в куче больше трёх не хотим — расходимся, место больше не берём
+    p.crowdT=(p.crowdT||0)+dt;
+    if(p.crowdT>0.8){
+      p.crowdT=0;
+      if(pedCrowdAt(p.px,p.pz,2.0,p)>=PED_CROWD_MAX){
+        p.standLeft=Math.min(p.standLeft,0.7+Math.random());
+        if(p.goal)p.bad={x:p.goal.x,z:p.goal.z,t:15,r:3};
+        p.goal=null;
+      }
+    }
+    if(p.standLeft<=0)pedNewGoal(p);
     return;
   }
   if((p.yieldT||0)>0){
@@ -5671,18 +5648,21 @@ function pedAI(p,dt){
   let dx=wp.x-p.px,dz=wp.z-p.pz,d=Math.hypot(dx,dz);
   const last=p.pi>=p.path.length-1;
   if(last&&d<0.7){
-    // v117: пришли — короткая пауза до 1.5 с и новая цель (никакого stand 4-16 с,
-    // никакого blacklist на 20 с — толпа у цели больше не замирает «целым перекрёстком»).
-    p.stage='go';
+    // пришли: стоим у цели 4–16 с, в толпе — чуть меньше
+    p.stage='stand';
     let crowd=0;
     if(p.goal)for(const q of peds){
       if(q===p)continue;
       const qx=q.px-p.goal.x,qz=q.pz-p.goal.z;
       if(qx*qx+qz*qz<25)crowd++;
     }
-    p.collT=0.3+Math.random()*1.2;p.spd=0;p.path=null;p.pi=0;
-    p.goal=null;
-    pedNewGoal(p);
+    if(crowd>=PED_CROWD_MAX){
+      // v66: у цели собралась толпа — не задерживаемся и это место больше не берём
+      p.standLeft=0.8+Math.random()*1.4;
+      if(p.goal)p.bad={x:p.goal.x,z:p.goal.z,t:20,r:4};
+    } else p.standLeft=clamp((4+Math.random()*12)*(crowd>2?0.75:1),4,16);
+    p.spd=0;p.path=null;p.pi=0;
+    if(p.goal){p.faceX=p.goal.x;p.faceZ=p.goal.z;}
     return;
   }
   if(d<1e-4){p.pi++;return;}
@@ -5710,30 +5690,21 @@ function pedAI(p,dt){
   const probe=clamp(dd+0.35,0.5,1.7);
   p.avoidT=Math.max(0,(p.avoidT||0)-dt);
   if(p.avoidT<=0)p.avoidSide=0;
-  // v119 ПОЛНАЯ ревизия остановок пешеходов: НИКАКОГО тающеrgo торможения в толпе.
-  // Раньше «p.spd-=dt*6 при pedAhead» морозил ВСЮ группу каскадом (впереди замедлился →
-  // задний теряет spd → сам стал «медленным впереди» → цепная реакция → стоят повсюду).
-  // Теперь: впереди кто-то — идём с его скоростью (slowCap), НЕ таем; при НАСТОЯЩЕМ
-  // контакте ≤0.55 м — оба collT 0.3-1.5 с (по требованию), после — pedNewGoal, не вечно.
-  // «массовых остановок» больше нет ни в одном месте (stand/blacklist/crowd>MAX удалены).
-  let slowCap=0;
-  const coll=pedAhead(p,ux,uz,0.55);
-  if(coll){
-    const cT=(p.collT||0);
-    if(cT<=0){p.collT=0.3+Math.random()*1.2;p.collX=coll.px;p.collZ=coll.pz;
-      if((coll.collT||0)<=0)coll.collT=0.3+Math.random()*1.2;} // ОБА до 1.5 с
-    if(p.collT>0){p.spd=0;p.vx=0;p.vz=0;return;}   // стоим только при контакте, не в потоке
-  }else p.collT=0;
+  // другие пешеходы участвуют в движении: человек впереди вплотную — не виляем и не толкаемся,
+  // а стоим на месте и ждём, как юнит с перекрытым проходом
+  let blocked=false, slowCap=0;
   const who=pedAhead(p,ux,uz,Math.max(1.1,probe));
-  if(who&&(who.collT||0)<=0){
+  if(who){
     const wd=Math.hypot(who.px-p.px,who.pz-p.pz);
-    const sameDir=(who.hx||0)*ux+(who.hz||0)*uz;
+    const sameDir=(who.hx||0)*ux+(who.hz||0)*uz;   // >0 — идём в одну сторону
     if(who.spd<0.15){
-      if(wd<0.75)slowCap=0.12;
+      // человек стоит прямо на пути: не встаём колом — всегда пробуем обойти/шаг в сторону
+      if(wd<0.75)slowCap=0.12;            // v115: не hard-stop, а почти-стоим и виляем вбок
       else if(wd<1.3)slowCap=0.35;
     }else if(sameDir>-0.2){
       slowCap=Math.max(0.25,Math.min(who.spd,p.speed*0.95));
     }else if(wd<0.5){
+      // встречный вплотную: уступает тот, у кого номер больше — но не встаёт, а шагает вбок
       if((who.uid||0)>(p.uid||0))slowCap=0.12;
       else slowCap=0.3;
     }else slowCap=Math.max(0.3,who.spd*0.6);
@@ -5754,11 +5725,10 @@ function pedAI(p,dt){
       const latX=uz, latZ=-ux;                       // перпендикуляр к ходу
       if(pedFreeAhead(p,latX,latZ,0.5)||pedStepFree(p,p.px+latX*0.6,p.pz+latZ*0.6)){vx=latX;vz=latZ;ok=true;p.avoidSide=1;}
       else if(pedFreeAhead(p,-latX,-latZ,0.5)||pedStepFree(p,p.px-latX*0.6,p.pz-latZ*0.6)){vx=-latX;vz=-latZ;ok=true;p.avoidSide=-1;}
-      // v117: совсем некуда — не встаём колом (это и была «массовая остановка» в толпе),
-      // а короткая пауза до 1.5 с + новая цель. slowCap 0.12, чтобы не толкаться на месте.
-      if(!ok){slowCap=0.12;p.collT=Math.max(p.collT||0,0.3+Math.random()*1.0);blocked=false;}
+      if(!ok)blocked=true;
     }
   }
+  if(blocked){vx=0;vz=0;slowCap=0;}
   const want=(vx||vz)?1:0;
   const tgt=want?(slowCap?Math.min(p.speed,slowCap):p.speed):0;
   p.spd+=clamp(tgt-p.spd,-dt*3.4,dt*2.8);
@@ -5804,7 +5774,7 @@ function pedAI(p,dt){
   p.paceT=(p.paceT||0)+dt;
   if(p.paceT>6){
     const net=Math.hypot(p.px-(p.paceX0===undefined?p.px:p.paceX0),p.pz-(p.paceZ0===undefined?p.pz:p.paceZ0));
-    if((p.revN||0)>=3&&net<6){p.pedNewGoal&&p.pedNewGoal();p.stuckT=0;p.repaths=0;return;}
+    if((p.revN||0)>=3&&net<6){pedStandHere(p,3,7,3);return;}
     p.paceT=0;p.revN=0;p.paceX0=p.px;p.paceZ0=p.pz;
   }
   pedResolveObstacles(p);
@@ -5820,7 +5790,7 @@ function pedAI(p,dt){
     p.stuckT=0;
     p.repaths=(p.repaths||0)+1;
     // перестроение маршрута с учётом людей; если пройти так и не удалось — постоять на месте
-    if(p.repaths>2){p.pedNewGoal&&p.pedNewGoal();p.stuckT=0;p.repaths=0;return;}
+    if(p.repaths>2)pedStandHere(p,2.5,5,3);
     else{navRequest(p);}
   }
 }
@@ -5855,25 +5825,19 @@ function pedCorridor(px,pz,axis,dir){
 }
 
 function updatePeds(dt){
-  if(gFrameT0&&performance.now()-gFrameT0>26)return; // бюджет кадра: симуляцию не дольше 26 мс/кадр
   const now=performance.now();
   const AI=AI_PED[pedAiLvl()];
   const far2=AI.far*AI.far,near2=AI.near*AI.near;
   const cr=Math.min(90,Math.max(55,1.73/scene.fog.density)),cr2=cr*cr;
   updatePeds.fr=(updatePeds.fr||0)+1;
   const fr=updatePeds.fr;
-  // окно навигации перестраивается по мере ухода игрока — НЕ чаще 1 раза в секунду,
-  // и НЕ до конца генерации (иначе первый же кадр строит сетку и вешает поток при старте)
+  // окно навигации перестраивается по мере ухода игрока
   navAge+=dt;
-  const navMoved=Math.hypot(player.x-navBX,player.z-navBZ)>6;
-  if((!navGrid&&bootDone&&navAge>1.0)||(navGrid&&navAge>1.0&&(navMoved||navDirty&&navAge>0.8))||navAge>22)navBuild();
+  if(!navGrid||Math.hypot(player.x-navBX,player.z-navBZ)>6||(navDirty&&navAge>0.8)||navAge>20)navBuild();
   rsAge+=dt;
   if(!rsLayer||rsAge>0.2)rsBuild();      // маршруты всех пешеходов обновляются 5 раз в секунду
   navPump();
-  let pDone=0;
   for(let i=peds.length-1;i>=0;i--){
-    if(pDone&&pDone%16===0&&gFrameT0&&performance.now()-gFrameT0>24)break; // бюджет кадра: не дольше 24 мс на кадр
-    pDone++;
     const p=peds[i];
     const dx0=p.px-player.x,dz0=p.pz-player.z;
     p.pd2=dx0*dx0+dz0*dz0;
@@ -6321,7 +6285,6 @@ function planIntersections(){
   }
 }
 function updateCars(dt){
-  if(gFrameT0&&performance.now()-gFrameT0>26)return; // бюджет кадра
   planIntersections();
   // LOD ИИ авто: далёкие машины едут по прямой без сканирования пешеходов/машин/препятствий
   const CAI=AI_CAR[2]; // ИИ авто всегда полный (отдельный ползунок убран)
@@ -6334,10 +6297,7 @@ function updateCars(dt){
   }
   // v36: туманное отсечение рендера машин (на 5 м дальше пешеходов — фары читаются в тумане дальше)
   const crC=Math.min(95,Math.max(60,1.73/scene.fog.density)),cr2C=crC*crC;
-  let carDone=0;
   for(const c of cars){
-    if(carDone&&carDone%12===0&&gFrameT0&&performance.now()-gFrameT0>24)break; // бюджет кадра: не дольше 24 мс на кадр
-    carDone++;
     {
       const cdx0=c.g.position.x-player.x,cdz0=c.g.position.z-player.z;
       const vis=(cdx0*cdx0+cdz0*cdz0)<cr2C;
@@ -6504,8 +6464,7 @@ snowPts.frustumCulled=false;
 scene.add(snowPts);
 let snowOn=CFG.snow;
 function updateSnow(dt,t){
-  if(gFrameT0&&performance.now()-gFrameT0>26)return; // бюджет кадра
-  if(snowPts)snowPts.visible=snowOn;
+  snowPts.visible=snowOn;
   if(!snowOn)return;
   const arr=snowGeo.attributes.position.array;
   for(let i=0;i<SNOW_N;i++){
@@ -6557,7 +6516,6 @@ function syncLightPool(){
 }
 let lightTimer=0;
 function updateDynLights(dt){
-  if(gFrameT0&&performance.now()-gFrameT0>26)return; // бюджет кадра
   const n=dynLights.length;
   if(!n)return;
   lightTimer-=dt;
@@ -7152,11 +7110,11 @@ document.querySelectorAll('input[type=range]').forEach(r=>{
 applySettings();
 
 // ═══════════════════ MAIN LOOP ═══════════════════
-let last=performance.now(),fpsFrames=0,fpsTime=0,fpsAvg=60,jsAvg=8,lastCalls=0,lastTris=0,gFrameT0=0; // телеметрия кадра + бюджет кадра (глобал для guard'ов update*)
+let last=performance.now(),fpsFrames=0,fpsTime=0,fpsAvg=60,jsAvg=8,lastCalls=0,lastTris=0; // телеметрия кадра: JS-мс, draw calls, треугольники
 let chunkScanT=0,lastCellX=1e9,lastCellZ=1e9; // сканы чанков — не каждый кадр, а при смене ячейки или раз в 250 мс // автонастройки производительности удалены — всё регулируется вручную в настройках
 function loop(now){
   requestAnimationFrame(loop);
-  const frameT0=performance.now();gFrameT0=frameT0; // бюджет кадра в глобал для guard'ов
+  const frameT0=performance.now(); // отдельная метка: rAF-время может отставать на секунды-политивс
   const rdt=Math.max(0.0001,(now-last)/1000); // v51: реальная дельта кадра — кламп dt физически не давал FPS-счётчику показать ниже 20
   const dt=clamp(rdt,0.001,0.05);
   last=now;
@@ -7267,7 +7225,7 @@ function boot(){
   const t0=performance.now();
   while(bootList.length&&performance.now()-t0<12){
     const [dx,dz]=bootList.shift();
-    try{buildChunk(dx,dz);}catch(e){showFatal('Ошибка генерации города: '+(e&&e.message||e));bootList.length=0;el.prog.style.width='100%';}
+    try{buildChunk(dx,dz);}catch(e){showFatal('Ошибка генерации города: '+e.message);}
   }
   el.prog.style.width=(100*(1-bootList.length/bootTotal))+'%';
   el.loaderMsg.textContent=bootMsgs[Math.min(bootMsgs.length-1,Math.floor((1-bootList.length/bootTotal)*bootMsgs.length))];
@@ -7282,7 +7240,7 @@ boot();
 }
 window.__xmasStart=__xmasMain;
 (function(){
-  function __maybeStart(){ try{ if(window.THREE&&window.THREE.WebGLRenderer) __xmasMain(); }catch(e){ showFatal('Ошибка запуска города: '+(e&&e.message||e)); } }
+  function __maybeStart(){ if(window.THREE&&window.THREE.WebGLRenderer) __xmasMain(); }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',__maybeStart);
   else __maybeStart();
 })();
