@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v114';
+const GAME_VERSION='v115';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -3823,6 +3823,10 @@ function stripEndKind(axis,k,seg,dir){
   const ped=axis==='z'?(isPedX(jx,kz)||isPedX(jx,kz+1)):(isPedZ(jx,kz)||isPedZ(jx,kz+1));
   return ped?'ped':'road';
 }
+// v115: у торца отрезка в этом углу открывается УСТЬЕ переулка на живую улицу
+// (stripEndKind==='road' + сам отрезок застроен). Именно перед таким устьем зебра не нужна.
+function alMouthZ(kz,jx){ return roadClosed('z',kz,jx)&&stripEndKind('z',kz,jx,1)==='road'; }
+function alMouthX(jx,kz){ return roadClosed('x',jx,kz)&&stripEndKind('x',jx,kz,1)==='road'; }
 // что в точке: 0 — не переулок, 1 — проход (мостовая/тротуар/устье/перекрёсток),
 // 3 — дом переулка (стена). Одна функция и для геометрии, и для навигации.
 function alleySurf(x,z){
@@ -4127,6 +4131,9 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     const lx=sx>0?ix:ix-1, lz=sz>0?iz:iz-1;
     if(juncFilled(lx,lz))continue;   // v113: пятно занято переулком (мостовая + дома)
     if(px&&pz){ gFlat(B,0x82849a,cx,0.10,cz,8,8); continue; }
+    // v115: двор между переулками — если обе полосы у этого угла застроены (устья сходятся),
+    // угол это часть мощёного двора, а не асфальт перекрёстка. Замащиваем брусчаткой.
+    if(alTouchZ(iz,ix)&&alTouchX(ix,iz)){ gTexRect(B,GT_PAVC,cx-4,0.062,cz-4,cx+4,cz+4,0.107,true,ALLEY_PAV_T); continue; }
     gTex(B,GT_ASPHC,cx,0.062,cz,8,8,0,1,1);
   }
   // v110: перекрёсток двух переулков — мощёный «пятак» с фонарём
@@ -4139,11 +4146,11 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   // проверяют застроенную СЕРИЮ у торца (откуда открывается устье), а не центр перекрёстка —
   // раньше guard roadClosed('z',ix,iz) смотрел полосу в центре перекрёстка и устье kind=1
   // (живая улица) не закрывал: зебра оставалась «перед брусчаткой».
-  if(!pedZp&&!roadClosed('x',iz,ix)&&!alTouchZ(iz,ix)){
+  if(!pedZp&&!roadClosed('x',iz,ix)&&!alTouchZ(iz,ix)&&!alMouthZ(iz,ix)){
     gTex(B,GT_ZEB,ox-11.5,0.095,oz+22,3,16,0,1,1);
     gTex(B,GT_ZEB,ox+11.5,0.095,oz+22,3,16,0,1,1);
   }
-  if(!pedXp&&!roadClosed('z',ix,iz)&&!alTouchX(ix,iz)){
+  if(!pedXp&&!roadClosed('z',ix,iz)&&!alTouchX(ix,iz)&&!alMouthX(ix,iz)){
     gTex(B,GT_ZEB,ox+22,0.095,oz-11.5,3,16,Math.PI/2,1,1);
     gTex(B,GT_ZEB,ox+22,0.095,oz+11.5,3,16,Math.PI/2,1,1);
   }
@@ -5158,7 +5165,9 @@ function navFindPath(sx,sz,tx,tz,opt){
       const oc=rsCostAt(ni,(navG[cur])*NAV_S/pSpd+0.3,pSelf);
       if(oc>0)step+=oc>=2?2.0:0.9;
       // v66: плотность людей. Кучу из трёх и больше маршрут старается обойти,
-      // а не протолкнуться через неё (себя при этом не считаем)
+      // а не протолкнуться через неё (себя при этом не считаем).
+      // v115: в переулке (alleySurf===1) штраф сильно снижен — иначе группа из 2-3
+      // делала бы узкий переулок непроходимым и все вставали бы намертво.
       if(crowdLayer){
         let cw=crowdLayer[ni];
         if(cw>1){
@@ -5166,8 +5175,9 @@ function navFindPath(sx,sz,tx,tz,opt){
           const qx=wx2-sx,qz=wz2-sz;
           if(qx*qx+qz*qz<=CROWD_R*CROWD_R)cw--;
           if(cw>1){
-            step+=Math.min(2.4,(cw-1)*0.6);
-            if(cw>=PED_CROWD_MAX)step+=2.2;
+            const inAlley=alleySurf(wx2,wz2)===1;
+            step+=Math.min(inAlley?0.9:2.4,(cw-1)*(inAlley?0.2:0.6));
+            if(cw>=PED_CROWD_MAX)step+=inAlley?0.4:2.2;
           }
         }
       }
@@ -5487,13 +5497,15 @@ function pedNewGoal(p){
   navRequest(p);
 }
 // «остаться на месте»: маршрут перекрыт или пешеход мечется в тесном месте
+// v115: НЕ замораживаем надолго и не чёрным списком на 25 с — группа тогда не
+// рассасывается. Просто коротко стоим (2–3 с) и сразу берём НОВУЮ цель в другой стороне.
 function pedStandHere(p,minT,maxT,blackR){
   pedReleaseClaim(p);
   p.goal=null;p.path=null;p.pi=0;p.spd=0;p.stage='stand';
-  p.standLeft=minT+Math.random()*(maxT-minT);
+  p.standLeft=2+Math.random()*3;
   p.repaths=0;p.noPath=0;p.stuckT=0;p.blockT=0;p.waitT=0;p.revN=0;p.paceT=0;
   p.paceX0=p.px;p.paceZ0=p.pz;
-  if(blackR)p.bad={x:p.px,z:p.pz,t:25,r:blackR};
+  if(blackR)p.bad={x:p.px,z:p.pz,t:6,r:blackR};   // v115: 6 с вместо 25 — место быстро освобождается
 }
 // ── Спавн ──
 function pedFindSpawn(rng){
@@ -5676,15 +5688,14 @@ function pedAI(p,dt){
     const wd=Math.hypot(who.px-p.px,who.pz-p.pz);
     const sameDir=(who.hx||0)*ux+(who.hz||0)*uz;   // >0 — идём в одну сторону
     if(who.spd<0.15){
-      // человек стоит прямо на пути: вплотную не лезем, ждём или обходим
-      if(wd<0.75)blocked=true;
+      // человек стоит прямо на пути: не встаём колом — всегда пробуем обойти/шаг в сторону
+      if(wd<0.75)slowCap=0.12;            // v115: не hard-stop, а почти-стоим и виляем вбок
       else if(wd<1.3)slowCap=0.35;
     }else if(sameDir>-0.2){
-      // попутный: не догоняем в упор, но и не встаём
       slowCap=Math.max(0.25,Math.min(who.spd,p.speed*0.95));
     }else if(wd<0.5){
-      // встречный вплотную: уступает тот, у кого номер больше (иначе встанут оба)
-      if((who.uid||0)>(p.uid||0))blocked=true;
+      // встречный вплотную: уступает тот, у кого номер больше — но не встаёт, а шагает вбок
+      if((who.uid||0)>(p.uid||0))slowCap=0.12;
       else slowCap=0.3;
     }else slowCap=Math.max(0.3,who.spd*0.6);
   }
@@ -5698,7 +5709,14 @@ function pedAI(p,dt){
       const nx=ux*ca-uz*sa,nz=ux*sa+uz*ca;
       if(pedFreeAhead(p,nx,nz,probe)){vx=nx;vz=nz;ok=true;p.avoidSide=a>0?1:-1;p.avoidT=0.8;break;}
     }
-    if(!ok)blocked=true;
+    // v115: все углы заняты — шаг ПЕРПЕНДИКУЛЯРНО в сторону (гарантированно разойтись),
+    // а не вставать колом. В узком переулке шаг вбок по латерали — единственный выход.
+    if(!ok){
+      const latX=uz, latZ=-ux;                       // перпендикуляр к ходу
+      if(pedFreeAhead(p,latX,latZ,0.5)||pedStepFree(p,p.px+latX*0.6,p.pz+latZ*0.6)){vx=latX;vz=latZ;ok=true;p.avoidSide=1;}
+      else if(pedFreeAhead(p,-latX,-latZ,0.5)||pedStepFree(p,p.px-latX*0.6,p.pz-latZ*0.6)){vx=-latX;vz=-latZ;ok=true;p.avoidSide=-1;}
+      if(!ok)blocked=true;
+    }
   }
   if(blocked){vx=0;vz=0;slowCap=0;}
   const want=(vx||vz)?1:0;
