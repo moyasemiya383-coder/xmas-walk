@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v125';
+const GAME_VERSION='v126';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -4115,7 +4115,7 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
       else if(horiz) gTex(B,GT_ROADA,rx,0.06,rz,8,28,dx>0?0:Math.PI,1,1);
       else gTex(B,GT_ROADB,rx,0.06,rz,8,28,dz>0?-Math.PI/2:Math.PI/2,1,1);
     } else if(ped){
-      gFlat(B,0x82849a,rx,0.10,rz,horiz?8:28,horiz?28:8);
+      if(!built)gFlat(B,0x82849a,rx,0.10,rz,horiz?8:28,horiz?28:8);
       for(const p2 of(horiz?[[0,-7],[0,7]]:[[-7,0],[7,0]])){
         withGround(rx+p2[0],rz+p2[1],()=>{
           push(B.solid,BOX,0x6a5a44,rx+p2[0],0.35,rz+p2[1],0,1.4,0.7,1.4);
