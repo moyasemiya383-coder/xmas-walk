@@ -350,7 +350,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v122';
+const GAME_VERSION='v123';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -4162,11 +4162,11 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   // проверяют застроенную СЕРИЮ у торца (откуда открывается устье), а не центр перекрёстка —
   // раньше guard roadClosed('z',ix,iz) смотрел полосу в центре перекрёстка и устье kind=1
   // (живая улица) не закрывал: зебра оставалась «перед брусчаткой».
-  if(!pedZp&&!roadClosed('x',iz,ix)&&!alTouchZ(iz,ix)&&!alMouthZ(iz,ix)){
+  if(!pedZp&&!roadClosed('x',iz,ix)&&!alMouthZ(iz,ix)){
     gTex(B,GT_ZEB,ox-11.5,0.095,oz+22,3,16,0,1,1);
     gTex(B,GT_ZEB,ox+11.5,0.095,oz+22,3,16,0,1,1);
   }
-  if(!pedXp&&!roadClosed('z',ix,iz)&&!alTouchX(ix,iz)&&!alMouthX(ix,iz)){
+  if(!pedXp&&!roadClosed('z',ix,iz)&&!alMouthX(ix,iz)){
     gTex(B,GT_ZEB,ox+22,0.095,oz-11.5,3,16,Math.PI/2,1,1);
     gTex(B,GT_ZEB,ox+22,0.095,oz+11.5,3,16,Math.PI/2,1,1);
   }
