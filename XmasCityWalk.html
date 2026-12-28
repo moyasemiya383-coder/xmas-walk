@@ -363,7 +363,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v119';
+const GAME_VERSION='v120';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -5075,7 +5075,7 @@ function navBuild(){
     for(let gx=0;gx<navW;gx++)navGrid[gz*navW+gx]=navCellType(navGX0+gx,wz);
   }
   navBX=player.x;navBZ=player.z;navAge=0;navDirty=false;
-  rsAge=1e9;      // окно сдвинулось — брони маршрутов пересчитываются на новых индексах
+  rsAge=0;        // окно сдвинулось — брони маршрутов пересчитаются по своему таймеру (0.2 с), не форсить каждый кадр
 }
 function navSnap(x,z,maxR){
   const gx=Math.floor(x/NAV_S),gz=Math.floor(z/NAV_S);
@@ -5855,19 +5855,25 @@ function pedCorridor(px,pz,axis,dir){
 }
 
 function updatePeds(dt){
+  if(gFrameT0&&performance.now()-gFrameT0>26)return; // бюджет кадра: симуляцию не дольше 26 мс/кадр
   const now=performance.now();
   const AI=AI_PED[pedAiLvl()];
   const far2=AI.far*AI.far,near2=AI.near*AI.near;
   const cr=Math.min(90,Math.max(55,1.73/scene.fog.density)),cr2=cr*cr;
   updatePeds.fr=(updatePeds.fr||0)+1;
   const fr=updatePeds.fr;
-  // окно навигации перестраивается по мере ухода игрока
+  // окно навигации перестраивается по мере ухода игрока — НЕ чаще 1 раза в секунду,
+  // и НЕ до конца генерации (иначе первый же кадр строит сетку и вешает поток при старте)
   navAge+=dt;
-  if(!navGrid||Math.hypot(player.x-navBX,player.z-navBZ)>6||(navDirty&&navAge>0.8)||navAge>20)navBuild();
+  const navMoved=Math.hypot(player.x-navBX,player.z-navBZ)>6;
+  if((!navGrid&&bootDone&&navAge>1.0)||(navGrid&&navAge>1.0&&(navMoved||navDirty&&navAge>0.8))||navAge>22)navBuild();
   rsAge+=dt;
   if(!rsLayer||rsAge>0.2)rsBuild();      // маршруты всех пешеходов обновляются 5 раз в секунду
   navPump();
+  let pDone=0;
   for(let i=peds.length-1;i>=0;i--){
+    if(pDone&&pDone%16===0&&gFrameT0&&performance.now()-gFrameT0>24)break; // бюджет кадра: не дольше 24 мс на кадр
+    pDone++;
     const p=peds[i];
     const dx0=p.px-player.x,dz0=p.pz-player.z;
     p.pd2=dx0*dx0+dz0*dz0;
@@ -6315,6 +6321,7 @@ function planIntersections(){
   }
 }
 function updateCars(dt){
+  if(gFrameT0&&performance.now()-gFrameT0>26)return; // бюджет кадра
   planIntersections();
   // LOD ИИ авто: далёкие машины едут по прямой без сканирования пешеходов/машин/препятствий
   const CAI=AI_CAR[2]; // ИИ авто всегда полный (отдельный ползунок убран)
@@ -6327,7 +6334,10 @@ function updateCars(dt){
   }
   // v36: туманное отсечение рендера машин (на 5 м дальше пешеходов — фары читаются в тумане дальше)
   const crC=Math.min(95,Math.max(60,1.73/scene.fog.density)),cr2C=crC*crC;
+  let carDone=0;
   for(const c of cars){
+    if(carDone&&carDone%12===0&&gFrameT0&&performance.now()-gFrameT0>24)break; // бюджет кадра: не дольше 24 мс на кадр
+    carDone++;
     {
       const cdx0=c.g.position.x-player.x,cdz0=c.g.position.z-player.z;
       const vis=(cdx0*cdx0+cdz0*cdz0)<cr2C;
@@ -6494,7 +6504,8 @@ snowPts.frustumCulled=false;
 scene.add(snowPts);
 let snowOn=CFG.snow;
 function updateSnow(dt,t){
-  snowPts.visible=snowOn;
+  if(gFrameT0&&performance.now()-gFrameT0>26)return; // бюджет кадра
+  if(snowPts)snowPts.visible=snowOn;
   if(!snowOn)return;
   const arr=snowGeo.attributes.position.array;
   for(let i=0;i<SNOW_N;i++){
@@ -6546,6 +6557,7 @@ function syncLightPool(){
 }
 let lightTimer=0;
 function updateDynLights(dt){
+  if(gFrameT0&&performance.now()-gFrameT0>26)return; // бюджет кадра
   const n=dynLights.length;
   if(!n)return;
   lightTimer-=dt;
@@ -7140,11 +7152,11 @@ document.querySelectorAll('input[type=range]').forEach(r=>{
 applySettings();
 
 // ═══════════════════ MAIN LOOP ═══════════════════
-let last=performance.now(),fpsFrames=0,fpsTime=0,fpsAvg=60,jsAvg=8,lastCalls=0,lastTris=0; // телеметрия кадра: JS-мс, draw calls, треугольники
+let last=performance.now(),fpsFrames=0,fpsTime=0,fpsAvg=60,jsAvg=8,lastCalls=0,lastTris=0,gFrameT0=0; // телеметрия кадра + бюджет кадра (глобал для guard'ов update*)
 let chunkScanT=0,lastCellX=1e9,lastCellZ=1e9; // сканы чанков — не каждый кадр, а при смене ячейки или раз в 250 мс // автонастройки производительности удалены — всё регулируется вручную в настройках
 function loop(now){
   requestAnimationFrame(loop);
-  const frameT0=performance.now(); // отдельная метка: rAF-время может отставать на секунды-политивс
+  const frameT0=performance.now();gFrameT0=frameT0; // бюджет кадра в глобал для guard'ов
   const rdt=Math.max(0.0001,(now-last)/1000); // v51: реальная дельта кадра — кламп dt физически не давал FPS-счётчику показать ниже 20
   const dt=clamp(rdt,0.001,0.05);
   last=now;
