@@ -66,7 +66,7 @@
     <h2 style="margin-top:14px;font-size:14px;">Производительность</h2>
     <div class="row"><span>Разрешение буфера</span><input type="range" min="0" max="2" step="1" data-k="resIdx"/><span class="val" data-for="resIdx">2K</span></div>
     <div class="row"><span>Дальность прорисовки</span><input type="range" min="0" max="2" step="1" data-k="distIdx"/><span class="val" data-for="distIdx">Далеко</span></div>
-    <div class="row"><span>Динамические света</span><input type="range" min="0" max="12" step="2" data-k="lightN"/><span class="val" data-for="lightN">12</span></div>
+    <div class="row"><span>Точечные света в кадре</span><input type="range" min="0" max="8" step="2" data-k="lightN"/><span class="val" data-for="lightN">6</span></div>
     <div class="row"><span>Пешеходы, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="pedN"/><span class="val" data-for="pedN">100%</span></div>
     <div class="row"><span>Дальняя геометрия</span><div class="switch" data-k="farGeo"></div></div>
     <button class="close" id="closeModal">Готово</button>
@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v106';
+const GAME_VERSION='v114';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -355,7 +355,10 @@ else if(CFG.resVer!==5){ // v56: разовая миграция — стары�
 }
 if(CFG.distIdx===undefined)CFG.distIdx=2;
 if(CFG.farGeo===undefined)CFG.farGeo=true;
-if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?6:12;
+if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?4:6;
+// v108: в сцене больше нет пула из 12 источников — только фонари и редкие
+// фонарики в переулках. Старое сохранение (12) подрезаем до нового максимума.
+if(CFG.lightN>8)CFG.lightN=8;
 if(CFG.pedN===undefined)CFG.pedN=100;
 // Плотность авто и ИИ авто управляемых ползунков больше не имеют — всегда максимум (см. CAR_CAP и AI_CAR[2])
 // v56: пресеты буфера — фиксированные вертикальные разрешения (вправо = выше). Буфер держит высоту пресета
@@ -657,15 +660,36 @@ const GT_SW=[0x8f93a2,0xa09888,0x969aa8].map(col=>{
   for(let i=0;i<5;i++)ctx.fillRect(Math.random()*112,Math.random()*112,4+Math.random()*6,4+Math.random()*6);
   const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
 });
-// Материалы: 0/1 — дороги, 2..4 — тротуары, 5 — зебра, 6 — перекрёсток
+// v110: мостовая переулка — жёлтый дорожный кирпич. Бесшовный тайл 1×1 м (128 px/м),
+// кирпич 0.25×0.125 м вразбежку: мелкий рисунок вместо прежних плит 4.15×2.3 м.
+const GT_PAV=(()=>{
+  const cv=gtCanvas(128,128),ctx=cv.getContext('2d');
+  ctx.fillStyle='#8a7550';ctx.fillRect(0,0,128,128);          // раствор в швах
+  const COLS=['#c9a86b','#bd9f5f','#d3b57c','#b08f52','#c6a165','#cfae74'];
+  const bw=32,bh=16;                                          // 0.25 × 0.125 м
+  for(let row=0;row<8;row++){
+    const off=(row&1)?bw/2:0;
+    for(let col=-1;col<4;col++){
+      ctx.fillStyle=COLS[(row*5+col+9)%COLS.length];
+      ctx.fillRect(col*bw+off+1,row*bh+1,bw-2,bh-2);
+    }
+  }
+  ctx.fillStyle='rgba(255,250,235,0.12)';                     // блики на кирпичах
+  for(let i=0;i<30;i++)ctx.fillRect((Math.random()*128)|0,(Math.random()*128)|0,3+((Math.random()*4)|0),1);
+  ctx.fillStyle='rgba(232,238,249,0.45)';                     // снежок в швах
+  for(let i=0;i<20;i++)ctx.fillRect((Math.random()*128)|0,(Math.random()*128)|0,2,1);
+  const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;
+})();
+// Материалы: 0/1 — дороги, 2..4 — тротуары, 5 — зебра, 6 — перекрёсток, 7 — мостовая переулка
 const GT_MATS=[
   new THREE.MeshLambertMaterial({map:GT_ROAD_A}),
   new THREE.MeshLambertMaterial({map:GT_ROAD_B}),
   ...GT_SW.map(t=>new THREE.MeshLambertMaterial({map:t})),
   new THREE.MeshLambertMaterial({map:GT_ZEBRA}),
   new THREE.MeshLambertMaterial({map:GT_ASPH}),
+  new THREE.MeshLambertMaterial({map:GT_PAV}),
 ];
-const GT_ROADA=0,GT_ROADB=1,GT_SW0=2,GT_ZEB=5,GT_ASPHC=6;
+const GT_ROADA=0,GT_ROADB=1,GT_SW0=2,GT_ZEB=5,GT_ASPHC=6,GT_PAVC=7;
 // Текстурная наземная накладка (B.gtex[id], мержится отдельно от MAT_SOLID)
 function pushTexQuad(B,id,x,y,z,sx,sz,ry,ur,vr){
   if(farMode&&Math.max(sx,sz)<6)return;
@@ -732,7 +756,7 @@ function isPedZ(k,xs){
 }
 
 // ═══════════════════ BUILDER CONTEXT ═══════════════════
-function newB(){return {solid:[],emi:[],pool:[],fac:{},wtex:{},gtex:{},pp:[],pc:[],ps:[],bk:[],bkc:[],bks:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[],foot:[],awn:[]};}
+function newB(){return {solid:[],emi:[],pool:[],fac:{},wtex:{},gtex:{},pp:[],pc:[],ps:[],bk:[],bkc:[],bks:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[],foot:[],awn:[],lamps:[]};}
 // ёлки не должны перекрывать фонари: trees=[x,z,r] (радиус кроны), anchors=[x,y,z] (фонари y<5)
 function treeBlockedByLamps(B,x,z,rad){
   const rr=rad+0.9;
@@ -777,6 +801,7 @@ function smallLamp(B,x,z){
   pt(B,x,3.14,z,WARM,2.7);
   poolLight(B,x,z,3.4,0x4a3c22);
   anchor(B,x,2.8,z);
+  lap(B,x,2.8,z,1);
   aabb(B,x,z,0.30,0.30);   // v66: столб фонаря — препятствие (раньше пешеходы ходили сквозь него)
 }
 function regSpot(B,x,z,kind,hx,hz){
@@ -791,6 +816,10 @@ const _cc={};
 function COLC(hex){let c=_cc[hex];if(!c){c=_cc[hex]=new THREE.Color(hex);}return c;}
 function aabb(B,cx,cz,hw,hz){B.aabbs.push({x1:cx-hw,z1:cz-hz,x2:cx+hw,z2:cz+hz});}
 function anchor(B,x,y,z){B.anchors.push(x,y,z);} // v70: y — локальная высота над землёй
+// v108: lamps — только те якоря, к которым можно цеплять точечный свет:
+// 1 — уличный фонарь, 2 — бра/фонарик в переулке. Всё остальное (ёлки,
+// памятники, лавочки, машины) свет в сцене больше не получает.
+function lap(B,x,y,z,kind){B.lamps.push(x,y,z,kind);}
 // Гирлянда из точек-огней
 function garland(B,x1,y1,z1,x2,y2,z2,sag,step,rng,palette,scale){
   const sc=scale===undefined?1:scale;    // v73: масштаб огней (монументальные здания светят глуше)
@@ -834,6 +863,7 @@ function lampPost(B,x,z,rng){
   pt(B,x,4.14,z,WARM,3.1);
   pt(B,x,4.14,z,WARM2,1.3);
   anchor(B,x,3.99,z);
+  lap(B,x,3.99,z,1);
   aabb(B,x,z,0.22,0.22);
   // ветка-гирлянда на столбе
   for(let i=0;i<4;i++) pt(B,x,1.39+i*0.6,z+0.12,pick(FEST,rng),0.22);
@@ -1012,53 +1042,76 @@ function hashN1(x,z,s){
   return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v;
 }
 function smooth01(t){t=t<0?0:t>1?1:t;return t*t*(3-2*t);}
-// ═══════════════ v105: НЕСКОЛЬКО ПОДЪЁМОВ/СПУСКОВ, ГОРОД ПРОДОЛЖАЕТСЯ ═══════════════
+// ═══════════ v107: ТЕРРАСЫ — ГОРОД СТОИТ НА НЕСКОЛЬКИХ УРОВНЯХ ═══════════
 // Высота задана только в узлах сетки улиц (на перекрёстках). Между узлами — плавная
 // интерполяция с «полкой»: в полосе улицы (±12 м от оси) высота зависит ТОЛЬКО от
-// координаты вдоль улицы. Поэтому поперёк дороги и тротуара уклона нет вообще,
-// а вдоль — дорога идёт вверх/вниз. v106: город по большей части РОВНЫЙ (≈5:1 к наклонным) —
-// несколько отдельных подъёмов/спусков (ступени 18–70 м), но они занимают ~1/6 площади;
-// остальные 5/6 — плоские террасы, где стоят дома, парки и площади.
+// координаты вдоль улицы, поэтому поперёк дороги и тротуара уклона нет, а вдоль
+// дорога поднимается на террасу. Сам рельеф — не холмы, а ступени: кварталы и площади
+// стоят на плоских террасах высотой 0 / 7 / 14 / 21 / 28 м, между террасами идёт один
+// склон-эскарп шириной 1–2 квартала, и город продолжается уже на новой отметке.
+// Улица, переходящая на следующую террасу, поднимается ровным уклоном (~35 %) на длине
+// квартала, а не «ступенькой»; внутри террасы и дорога, и тротуар строго плоские.
+// Уровень задаётся по «районам планировки» (ячейки Вороного ~260 м), а уровень района
+// берётся из крупного поля (~1 км): соседние районы чаще попадают на одну террасу,
+// поэтому площадь ступени — сотни метров, а не «череда горок» через каждый квартал.
 const POPAD=12/CELL;                 // половина ширины «полки» улицы (в долях клетки)
-const RNC=new Map(), NNC=new Map();
+const TERR_STEP=7;                   // высота одной террасы, м (улица в гору идёт уклоном ~35 %)
+const TERR_LEVELS=4;                 // верхний уровень — 4 ступени (28 м)
+const TERR_D=CELL*6;                 // шаг «районов планировки», м
+const TERR_SITE=new Map(), TERR_RAW=new Map(), TERR_NODE=new Map();
 function nodeKey(i,j){return (i+50000)*100003+(j+50000);}
-function rawNodeH(i,j){
-  const k=nodeKey(i,j);
-  const c=RNC.get(k); if(c!==undefined)return c;
-  const x=(i+0.5)*CELL, z=(j+0.5)*CELL;
-  // Поле «где вообще есть горы»: редкие пятна масштабом ~90..170 м
-  const a=hashN1(x*0.0115+3.1,z*0.0115+8.7,701);
-  const b=hashN1(x*0.0115*2.6+19.5,z*0.0115*2.6+2.3,702);
-  const V=a*0.86+b*0.14;
-  // v106: город по большей части РОВНЫЙ (≈5:1 к наклонным), а не наоборот.
-  // Несколько отдельных подъёмов/спусков (как «ступени», город продолжается), но они
-  // занимают ~1/6 площади — остальные 5/6 это плоские террасы, где и стоят дома, парки и площади.
-  // Высота = «пятно подъёма» (редкое, масштаб ~70–130 м) × плавная шапка; вне пятна h≈0 (равнина).
-  const A=hashN1(x*0.0052+41.3,z*0.0052+17.9,703);      // где вообще есть подъём (0..1)
-  const rr=hashN1(x*0.0091+5.7,z*0.0091+11.3,714);      // форма пятна
-  // подъём только когда A>0.55 (≈30% зоны) И rr в «ядре» пятна — итог ≈15–18% площади
-  const rise=smooth01((A-0.55)/0.18)*smooth01((rr-0.45)/0.30);
-  const amp=18+52*hashN1(x*0.006+3.1,z*0.006+29.0,715); // амплитуда ступени 18–70 м (пологая)
-  const h=amp*rise;                                     // вне пятна h=0 → ровная терраса
-  RNC.set(k,h); return h;
+// уровень района по крупному полю: 0 — обычная равнина, 1..4 — поднятые террасы
+function terrSiteRaw(gx,gz){
+  const k=(gx+50000)*100003+(gz+50000);
+  const c=TERR_RAW.get(k); if(c!==undefined)return c;
+  const cx=(gx+0.5)*TERR_D, cz=(gz+0.5)*TERR_D;
+  const a=hashN1(cx*0.0009+31.7,cz*0.0009+7.3,741);   // крупное поле «где город выше» (~1 км)
+  const f=smooth01((a-0.56)/0.30);
+  let lv=Math.round(f*TERR_LEVELS);
+  if(Math.hypot(cx,cz)<TERR_D*1.2)lv=0;               // стартовая площадь — нижний уровень
+  TERR_RAW.set(k,lv); return lv;
 }
-function sm1Node(i,j){
-  return (rawNodeH(i,j)*4+(rawNodeH(i-1,j)+rawNodeH(i+1,j)+rawNodeH(i,j-1)+rawNodeH(i,j+1))*2
-    +(rawNodeH(i-1,j-1)+rawNodeH(i+1,j-1)+rawNodeH(i-1,j+1)+rawNodeH(i+1,j+1)))/16;
-}
-// Высота узла: поле сглажено по сетке, поэтому склоны пологие, а вершин-гребней нет
-function nodeH(i,j){
-  const k=nodeKey(i,j);
-  const c=NNC.get(k); if(c!==undefined)return c;
-  let acc=0,w=0;
-  for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++){
-    const kw=Math.exp(-(a*a+b*b)/2.2);
-    acc+=kw*sm1Node(i+a,j+b); w+=kw;
+// уровень района с выравниванием: соседние районы не могут отличаться больше чем на одну
+// ступень. Поэтому обрыв 39 м распадается на 2–3 террасы по 13 м, а не встаёт стеной.
+const TERR_R3=3;
+function terrSiteLevel(gx,gz){
+  const k=(gx+50000)*100003+(gz+50000);
+  const c=TERR_SITE.get(k); if(c!==undefined)return c;
+  let best=99;
+  for(let a=-TERR_R3;a<=TERR_R3;a++)for(let b=-TERR_R3;b<=TERR_R3;b++){
+    const d=Math.max(Math.abs(a),Math.abs(b));      // шаг по районам
+    const v=terrSiteRaw(gx+a,gz+b)+d;
+    if(v<best)best=v;
   }
-  const h=acc/w;
-  NNC.set(k,h); return h;
+  TERR_SITE.set(k,best); return best;
 }
-function mixW(t){const q=smooth01((t-POPAD)/(1-2*POPAD));return 1-q;}
+// уровень узла = уровень ближайшего района (Вороной по смещённым центрам):
+// границы террас — ровные линии между районами, а не горки по всей площади
+function nodeLevel(i,j){
+  const k=nodeKey(i,j);
+  const c=TERR_NODE.get(k); if(c!==undefined)return c;
+  const x=(i+0.5)*CELL, z=(j+0.5)*CELL;
+  const gu=Math.floor(x/TERR_D), gv=Math.floor(z/TERR_D);
+  let best=1e18,lv=0;
+  for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){
+    const gx=gu+a, gz=gv+b;
+    const cx=(gx+0.5+(hash2i(gx,gz,771)/4294967295-0.5)*0.84)*TERR_D;
+    const cz=(gz+0.5+(hash2i(gx,gz,772)/4294967295-0.5)*0.84)*TERR_D;
+    const d=(x-cx)*(x-cx)+(z-cz)*(z-cz);
+    if(d<best){best=d;lv=terrSiteLevel(gx,gz);}
+  }
+  TERR_NODE.set(k,lv); return lv;
+}
+// высота узла — строго уровень террасы: внутри квартала уклон нулевой
+function nodeH(i,j){return nodeLevel(i,j)*TERR_STEP;}
+// v107: 1 — узел слева, 0 — узел справа. Над улицей (±12 м) — ровная полка, а середина
+// клетки — ЛИНЕЙНЫЙ подъём: улица, идущая на следующую террасу, поднимается ровным
+// уклоном на всей длине квартала, а не «ступенькой» поперёк дороги.
+function mixW(t){
+  if(t<=POPAD)return 1;
+  if(t>=1-POPAD)return 0;
+  return 1-(t-POPAD)/(1-2*POPAD);
+}
 function terrainH(x,z){
   const fx=x/CELL-0.5, fz=z/CELL-0.5;
   const i0=Math.floor(fx), j0=Math.floor(fz);
@@ -1069,7 +1122,10 @@ function terrainH(x,z){
 // v72: равнина или склон? Склонами считаются только целые кварталы: если хоть один
 // угол квартала поднят, весь квартал — склон (на нём нет зданий, парков и площадей).
 function cellSloped(ix,iz){
-  return Math.max(nodeH(ix-1,iz-1),nodeH(ix,iz-1),nodeH(ix-1,iz),nodeH(ix,iz))>0.25;
+  // v107: склоном считается только квартал на эскарпе — тот, где углы стоят на разных
+  // террасах. Кварталы на самой террасе (даже на +39 м) — ровные: там стоят дома.
+  const h00=nodeH(ix-1,iz-1),h10=nodeH(ix,iz-1),h01=nodeH(ix-1,iz),h11=nodeH(ix,iz);
+  return Math.max(h00,h10,h01,h11)-Math.min(h00,h10,h01,h11)>TERR_STEP*0.5;
 }
 // v73: максимальный уклон квартала (по узлам сетки): на крутых зданий не ставим
 function cellGrade(ix,iz){
@@ -1103,7 +1159,7 @@ function terrainColAt(x,z,h,slope){
   else if(t==='bazaar'){r=lerp(r,0.58,0.5);gg=lerp(gg,0.53,0.5);b=lerp(b,0.46,0.5);}
   const rock=smooth01((slope-0.14)/0.26)*0.85;
   r=lerp(r,0.52,rock); gg=lerp(gg,0.49,rock); b=lerp(b,0.45,rock);
-  const high=smooth01((h-6.0)/6.0);
+  const high=smooth01((h-9.0)/18.0);    // v107: подсвечиваем только верхние террасы, а не каждый подъём
   r=lerp(r,0.98,high); gg=lerp(gg,0.99,high); b=lerp(b,1.0,high);
   const f=0.93+0.14*hashN1(x*0.53+7.1,z*0.53+3.7,996);
   return [r*f,gg*f,b*f];
@@ -1204,7 +1260,7 @@ function gFlat(B,color,x,y,z,sx,sz,ry){
   B.solid.push(g);
 }
 // Текстурная накладка на землю по рельефу (дороги, тротуары, зебры)
-function gTex(B,id,x,y,z,sx,sz,ry,ur,vr){
+function gTex(B,id,x,y,z,sx,sz,ry,ur,vr,wuv,tile){
   if(farMode&&Math.max(sx,sz)<6)return;
   if(!B.gtex[id])B.gtex[id]=[];
   const step=2.2;
@@ -1215,7 +1271,8 @@ function gTex(B,id,x,y,z,sx,sz,ry,ur,vr){
     const u=-sx/2+sx*ix/nx,v=-sz/2+sz*iz/nz;
     const wx=x+u*ca+v*sa,wz=z-u*sa+v*ca;
     pos.push(wx,terrainH(wx,wz)+y,wz);
-    uvs.push((ix/nx)*(ur||1),(iz/nz)*(vr||1));
+    if(wuv)uvs.push(wx/(tile||1.0),wz/(tile||1.0));
+    else uvs.push((ix/nx)*(ur||1),(iz/nz)*(vr||1));
     gNorm(wx,wz,nn);nrm.push(nn[0],nn[1],nn[2]);
   }
   const idx=[];
@@ -3147,6 +3204,11 @@ function scaleBuilder(TB,cx,cz,y0,kxz,ky){
     a.x1=cx+kxz*(a.x1-cx); a.x2=cx+kxz*(a.x2-cx);
     a.z1=cz+kxz*(a.z1-cz); a.z2=cz+kxz*(a.z2-cz);
   }
+  if(TB.lamps)for(let i=0;i<TB.lamps.length;i+=4){
+    TB.lamps[i]=cx+kxz*(TB.lamps[i]-cx);
+    TB.lamps[i+1]*=ky;
+    TB.lamps[i+2]=cz+kxz*(TB.lamps[i+2]-cz);
+  }
   for(const sp of TB.spots){
     sp.x=cx+kxz*(sp.x-cx); sp.z=cz+kxz*(sp.z-cz); sp.r*=kxz;
   }
@@ -3171,6 +3233,7 @@ function mergeBuilder(B,TB){
   for(let i=0;i<TB.bks.length;i++)B.bks.push(TB.bks[i]);
   for(const m of TB.meshes)B.meshes.push(m);
   for(const a of TB.anchors)B.anchors.push(a);
+  if(TB.lamps)for(const a of TB.lamps)B.lamps.push(a);
   for(const a of TB.aabbs)B.aabbs.push(a);
   for(const sp of TB.spots)B.spots.push(sp);
   for(const t of TB.trees)B.trees.push(t);
@@ -3624,23 +3687,52 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
   }
 }
 
-// ═══════════ v95: ЗАСТРОЕННЫЕ УЧАСТКИ УЛИЦ — ДОМА ВМЕСТО ПРОЕЗЖЕЙ ЧАСТИ ═══════════
-// Часть отрезков улиц между перекрёстками застроена: асфальта там нет, вместо него
-// два ряда домов, а между ними остаётся узкий витьевaтый переулок. Отрезок — это 44 м
-// между перекрёстками (один чанк); закрываются серии по 3–5 отрезков подряд, поэтому
-// фронт домов тянется на 132–220 м, а переулок внутри него петляет.
-const CLOSE_P=0.34;        // v98: доля «пятёрок» отрезков, которые пробуем застроить (было 0.12 → ≈3–4%, теперь ≈9–10% всех отрезков)
-// v101: поперечные проходы — у каждого перекрёстка, где обе соседние полосы застроены,
-// оставляем «мостик» 2.8 м между устьями, чтобы переулки можно было пересекать поперёк.
-const STRIP_CROSS=2.8;
-const STRIP_FACADE=7.4;     // фасад ряда — 7.4 м от оси бывшей дороги (0.6 м от бордюра)
-const ALLEY_HW=1.8;         // половина ширины переулка (3.6 м)
-const STRIP_MOUTH=2.75;     // устье у торцов полосы: вход в переулок с тротуара
-// v102: нуар-переулок — тёмная брусчатка, холодный свет, редкие бра, иней на стенах.
-const ALLEY_COL=0x4a4e5c;   // тёмно-синяя брусчатка вместо серой 0x8a8ca0
-const ALLEY_GARLAND=0x2e3a5a; // холодная гирлянда (синий полутон) вместо тёплой FEST
-const ALLEY_PT=0xcfe0ff;    // холодный лунный свет бра вместо WARM
+// ═══════════════════════════════════════════════════════════════════════════
+// v113: ПЕРЕУЛКИ — ОДНА СИСТЕМА ВМЕСТО «ЗАПЛАТОК»
+// ---------------------------------------------------------------------------
+// Всё, что ниже, строится по одной модели — и геометрия, и навигация, и машины:
+//
+//  1) ПЕРЕУЛОК — ПРОХОД СКВОЗЬ КВАРТАЛ. Закрытый отрезок улицы перестаёт быть
+//     дорогой: на его месте дома, между ними мостовая. Две полосы по сторонам
+//     переулка СЛИВАЮТСЯ в один квартал — дома занимают всё от фасада до кромки
+//     квартала (12 м от оси), поэтому бывший тротуар улицы не «висит» за домами,
+//     а сам переулок получает нормальные тротуары у фасадов.
+//
+//  2) СЕЧЕНИЕ ПЕРЕУЛКА одно на всей длине: мостовая 3.4 м · бордюр 0.16 ·
+//     тротуар 1.2 м · фасад. Дома больше не стоят «прямо в брусчатке».
+//
+//  3) ПЕРЕКРЁСТОК. Если переулок продолжается на другую сторону, перекрёсток
+//     ЗАСТРАИВАЕТСЯ вокруг мостовой, а поперечная улица упирается в него тупиком.
+//     Поэтому нет ни брусчатки «через дорогу», ни «переулок — дорога — переулок»:
+//     переулок непрерывен, а улицы его обрывают.
+//     Если переулок кончается у живой улицы — мостовая кончается у ЕЁ ТРОТУАРА:
+//     бордюр и тротуар улицы проходят через створ переулка непрерывно.
+//
+//  4) БРУСЧАТКА — одна текстура в мировых координатах (uv = метры), поэтому
+//     мостовая, пятно перекрёстка и устье стыкуются без шва и сдвига рисунка.
+//
+//  5) Ось переулка — общая кривая линии, но к перекрёсткам она выпрямляется в ось,
+//     поэтому мостовая входит в перекрёсток ровно (без излома и «сдвинутых» стен).
+// ═══════════════════════════════════════════════════════════════════════════
+const AL_BLOCK=6;           // отрезков в квартале переулка (6 × 44 = 264 м)
+const AL_P=0.17;            // доля кварталов линии, отданных переулку
+const AL_CONT=0.42;         // шанс продолжить цепочку в следующий квартал
+const AL_MAXBLK=10;         // предохранитель длины цепочки
+const AL_LANE=1.70;         // полуширина мостовой (3.4 м)
+const AL_KERB=0.16;         // бордюрный камень вдоль мостовой
+const AL_WALK=1.20;         // тротуар перед домами
+const AL_FACE=AL_LANE+AL_KERB+AL_WALK;   // 3.06 — линия фасада от оси
+const AL_DEPTH=12.0;        // дом до кромки квартала (бывший тротуар улицы: 9..12)
+const AL_JDEPTH=8.0;        // дом в створе перекрёстка — до кромки бывшей проезжей части
+const AL_MOUTH=4.05;        // отступ фасада от торца у живой улицы (её тротуар 9..12)
+const ALLEY_PAV_T=1.0;      // тайл брусчатки, м
+const ALLEY_KERB=0x9a8a6a;  // бордюрный камень мостовой
+const ALLEY_GARLAND=0x5a6cb4;
+const ALLEY_PT=0xcfe0ff;
+const AL_SW_COL=0x93a0b4;   // бордюр улицы (как в buildGroundRoads)
 const stripCache=new Map();
+const alleyCache=new Map();
+
 // v100: пологий уклон — по нему идёт ровная «полка»-дорога, на ней можно застраивать.
 // крутой уклон (>0.09) — дорога сама идёт в гору/вниз, застраивать её нельзя.
 function stripGradeOk(axis,k,seg){
@@ -3656,159 +3748,303 @@ function stripGradeOk(axis,k,seg){
     const gl=Math.hypot(gx,gz);
     if(gl>maxg)maxg=gl;
   }
-  return maxg<=0.09; // v100: порог «ровного участка» внутри склона
+  return maxg<=0.09;
 }
+function alHash(axis,k,blk){ return hash2i(axis==='x'?917:913,k*7919+blk*131,5151); }
+// квартал линии входит в переулок, если он «стартовый» (AL_P) или продолжает предыдущий (AL_CONT)
+function alPlan(axis,k,seg){
+  const blk=Math.floor(seg/AL_BLOCK);
+  const key=(axis==='x'?'x':'z')+k+','+blk;
+  const cv=alleyCache.get(key);
+  if(cv!==undefined)return cv;
+  let out=false,b=blk;
+  for(let i=0;i<AL_MAXBLK;i++){
+    const h=alHash(axis,k,b);
+    if((h&1023)<AL_P*1024){out=true;break;}
+    const hp=alHash(axis,k,b-1);
+    if(((hp>>>20)&1023)>=AL_CONT*1024)break;
+    b--;
+  }
+  if(alleyCache.size>40000)alleyCache.clear();
+  alleyCache.set(key,out);
+  return out;
+}
+// Ось переулка: три волны разной длины, фаза — от номера линии (кривая одна на всю
+// улицу). v113: у перекрёстков ось выпрямляется к 0, чтобы мостовая входила в
+// перекрёсток ровно и стыковалась с его прямым пятном без излома.
+function alleyBy(axis,k,u){
+  const ph=(hash2i(axis==='x'?661:997,k,3141)%4096)/4096*TAU;
+  const raw=1.72*Math.sin(u*0.043+ph)+0.60*Math.sin(u*0.117+ph*1.7)+0.20*Math.sin(u*0.283+ph*2.3);
+  const d=Math.abs(u-Math.round(u/CELL)*CELL);
+  let w=clamp((14-d)/4.5,0,1); w=w*w*(3-2*w);
+  return raw*w;
+}
+function alleyC(axis,u,k){ return alleyBy(axis,k,u); }
+// поперёк оси переулка (0 = на оси)
+function alleyLat(axis,x,z,k){
+  const rc=k*CELL+22;
+  return axis==='z'?x-(rc+alleyC('z',z,k)):z-(rc+alleyC('x',x,k));
+}
+function stripBuildable(axis,k,seg){
+  if(Math.abs(k)<=1&&Math.abs(seg)<=1)return false;       // у старта мира — обычная сетка
+  if(axis==='z'?isPedZ(k,seg):isPedX(k,seg))return false; // пешеходную улицу не застраиваем
+  for(let d2=0;d2<2;d2++){
+    const cx2=axis==='z'?k+d2:seg, cz2=axis==='z'?seg:k+d2;
+    if(cellType(cx2,cz2)==='grand')return false;          // площадь с монументом
+    if(cellGrade(cx2,cz2)>0.14)return false;              // эскарп
+  }
+  return stripGradeOk(axis,k,seg);
+}
+// отрезок застроен (дома вместо проезжей части)
 function roadClosed(axis,k,seg){
   const key=(axis==='x'?'x':'z')+k+','+seg;
   const cv=stripCache.get(key);
   if(cv!==undefined)return cv;
-  let out=false;
-  do{
-    if(Math.abs(k)<=1&&Math.abs(seg)<=1)break;                // у старта мира — обычная сетка
-    const blk=Math.floor(seg/5);
-    const h=hash2i(axis==='x'?913:917,k*7919+blk*131,5151);
-    if((h&1023)>=CLOSE_P*1024)break;
-    const len=3+((h>>>10)%3);                                 // 3, 4 или 5 отрезков подряд
-    const st=blk*5+((h>>>14)%(6-len));
-    if(seg<st||seg>=st+len)break;
-    // серия закрывается целиком или не закрывается вовсе — иначе получались бы
-    // огрызки по 1–2 отрезка вместо длинных переулков
-    let ok=true;
-    for(let q=st;q<st+len&&ok;q++){
-      if(axis==='z'?isPedZ(k,q):isPedX(k,q)){ok=false;break;} // пешеходную улицу не застраиваем
-      for(let d2=0;d2<2&&ok;d2++){
-        const cx2=axis==='z'?k+d2:q, cz2=axis==='z'?q:k+d2;
-        if(cellType(cx2,cz2)==='grand')ok=false;              // площадь с монументом не застраиваем
-        else if(cellGrade(cx2,cz2)>0.14)ok=false;             // слишком крутой уклон
-        else if(!stripGradeOk(axis,k,q))ok=false;              // v100: дорога идёт в гору — не застраиваем
-      }
-    }
-    out=ok;
-  }while(false);
+  const out=alPlan(axis,k,seg)&&stripBuildable(axis,k,seg);
   if(stripCache.size>40000)stripCache.clear();
   stripCache.set(key,out);
   return out;
 }
-// ось переулка внутри полосы: плавные изгибы ±2 м, у соседних улиц — по-разному
-function alleyC(u,k){ return alleyBy(stripRunId("z",k,Math.round(u/CELL)),u); }
-  function alleyBy(rid,u){ return 1.35*Math.sin(u*0.05+rid*1.7)+0.65*Math.sin(u*0.13+rid*0.9); }
-// v105: stable run-id per closed series (axis+block+start) — consecutive segments of one
-// series share the id, so the alley curve doesn't restart at every 44 m segment.
-// negative for 'x' axis, positive for 'z' — the two axes never mix.
-function stripRunId(axis,k,seg){
-  const blk=Math.floor(seg/5);
-  const h=hash2i(axis==='x'?913:917,k*7919+blk*131,5151);
-  const len=3+((h>>>10)%3);
-  const st=blk*5+((h>>>14)%(6-len));
-  return (axis==='x'?-1:1)*(Math.abs(k)*9973+blk*4027+st*23+len);
+// ── перекрёстки ────────────────────────────────────────────────────────────
+// (kz,jx) — точка пересечения линии Z (x=kz*CELL+22) и линии X (z=jx*CELL+22).
+// Переулок ПРОХОДИТ перекрёсток насквозь, если застроены отрезки с обеих сторон.
+function alCrossZ(kz,jx){ return roadClosed('z',kz,jx)&&roadClosed('z',kz,jx+1); }
+function alCrossX(jx,kz){ return roadClosed('x',jx,kz)&&roadClosed('x',jx,kz+1); }
+function alTouchZ(kz,jx){ return roadClosed('z',kz,jx)||roadClosed('z',kz,jx+1); }
+function alTouchX(jx,kz){ return roadClosed('x',jx,kz)||roadClosed('x',jx,kz+1); }
+// перекрёсток занят переулком: на нём нет проезжей части, поперечная улица — тупик
+function juncFilled(kz,jx){ return alCrossZ(kz,jx)||alCrossX(jx,kz); }
+// тип торца отрезка: 'junc' — застроенный перекрёсток, 'ped' — пешеходная зона,
+// 'road' — живая улица (нужен её тротуар поперёк створа)
+function stripEndKind(axis,k,seg,dir){
+  const s=seg+(dir>0?0:-1);
+  const kz=axis==='z'?k:s, jx=axis==='z'?s:k;
+  if(juncFilled(kz,jx))return 'junc';
+  const ped=axis==='z'?(isPedX(jx,kz)||isPedX(jx,kz+1)):(isPedZ(jx,kz)||isPedZ(jx,kz+1));
+  return ped?'ped':'road';
 }
-// v105: at a corner where BOTH axes have closed series, the alley TURNS (joins into one)
-// instead of forking into two parallel alleys that cross the road. Returns the axis of the
-// "main" alley at this corner: the one whose series is longer (tie → smaller |id|, stable).
-function stripJoinAxis(x,z){
-  const kz=Math.round((x-22)/CELL), sgx=Math.round(z/CELL);
-  const kx=Math.round((z-22)/CELL), sgz=Math.round(x/CELL);
-  const czZ=roadClosed('z',kz,sgx), czX=roadClosed('x',kx,sgz);
-  if(czZ&&czX){
-    const idZ=stripRunId('z',kz,sgx), idX=stripRunId('x',kx,sgz);
-    return Math.abs(idZ)<=Math.abs(idX)?'z':'x';
-  }
-  return czZ?'z':(czX?'x':null);
-}
-// v101: устье у торцов полосы + поперечный «мостик» у перекрёстка, когда соседняя полоса тоже застроена.
-// x,z — точка на устье (в пределах STRIP_MOUTH от угла квартала); axis,k,seg — сама полоса.
-function stripCross(x,z,axis,k,seg){
-  if(!roadClosed(axis,k,seg))return false;
-  // только у самого торца (угол квартала), не посреди переулка
-  const u0=seg*CELL-14, u1=seg*CELL+14;
-  const rc=k*CELL+22;
-  const u=axis==='z'?z:x;
-  if(u<u0+1.1||u>u1-1.1)return false;
-  // не внутри бокса дома: если точка в стене — мостик не спасает, это стена
-  if(navBlocked(x,z,0.34))return false;
-  // соседняя полоса за тем же перекрёстком: та же ось, следующий k, тот же seg
-  const nk=axis==='z'?k+1:k-1;
-  if(!roadClosed(axis,nk,seg))return false;
-  // ширина мостика: 2.8 м поперёк переулка у самого устья (не вдоль стены)
-  const cx=axis==='z'?x:rc, cz=axis==='z'?rc:z;
-  const hw=STRIP_CROSS/2;
-  return (axis==='z'?Math.abs(z-(rc+alleyC(x,k))):Math.abs(x-(rc+alleyC(z,k))))<=hw+0.25;
-}
-function stripWalk(x,z){
-  const kx=Math.round((x-22)/CELL), rx0=kx*CELL+22;
-  if(Math.abs(x-rx0)<=8.15){
-    const sg=Math.round(z/CELL), ez=Math.abs(z-sg*CELL);
-    if(ez<=13.95&&roadClosed('z',kx,sg)){
-      if(stripJoinAxis(x,z)==='x')return 1;          // v105: угол двух закрытых серий — соединяющий проход (поворот переулка)
-      if(Math.abs(x-(rx0+alleyC(z,kx)))<=ALLEY_HW+0.20)return 1;
-      if(ez>=13.95-STRIP_MOUTH)return 1;
+// что в точке: 0 — не переулок, 1 — проход (мостовая/тротуар/устье/перекрёсток),
+// 3 — дом переулка (стена). Одна функция и для геометрии, и для навигации.
+function alleySurf(x,z){
+  {
+    const k=Math.round((x-22)/CELL), rc=k*CELL+22, av=Math.abs(x-rc);
+    if(av<=AL_DEPTH+3){
+      // v113: расстояние считаем ОТ ОСИ ПЕРЕУЛКА (кривой), а не от прямой линии:
+      // иначе у изгиба тротуар у фасада попадал в «стену», а угол мостовой — наружу.
+      const lat=Math.abs(x-(rc+alleyC('z',z,k)));
+      const s=Math.round(z/CELL), d=Math.abs(z-s*CELL);
+      const j=Math.round((z-22)/CELL), jd=Math.abs(z-(j*CELL+22));
+      if(d<=14&&roadClosed('z',k,s)){
+        if(jd<=AL_JDEPTH+AL_MOUTH)return lat<=AL_DEPTH?1:0;   // устье: весь створ проходим
+        return lat<=AL_FACE?1:3;
+      }
+      if(jd<=AL_JDEPTH&&juncFilled(k,j))return (lat<=AL_FACE||jd<=AL_FACE)?1:3;
     }
   }
-  const kz=Math.round((z-22)/CELL), rz0=kz*CELL+22;
-  if(Math.abs(z-rz0)<=8.15){
-    const sg=Math.round(x/CELL), ex=Math.abs(x-sg*CELL);
-    if(ex<=13.95&&roadClosed('x',kz,sg)){
-      if(stripJoinAxis(x,z)==='z')return 1;          // v105: соединяющий проход
-      if(Math.abs(z-(rz0+alleyC(x,kz)))<=ALLEY_HW+0.20)return 1;
-      if(ex>=13.95-STRIP_MOUTH)return 1;
+  {
+    const k=Math.round((z-22)/CELL), rc=k*CELL+22, av=Math.abs(z-rc);
+    if(av<=AL_DEPTH+3){
+      const lat=Math.abs(z-(rc+alleyC('x',x,k)));
+      const s=Math.round(x/CELL), d=Math.abs(x-s*CELL);
+      const j=Math.round((x-22)/CELL), jd=Math.abs(x-(j*CELL+22));
+      if(d<=14&&roadClosed('x',k,s)){
+        if(jd<=AL_JDEPTH+AL_MOUTH)return lat<=AL_DEPTH?1:0;
+        return lat<=AL_FACE?1:3;
+      }
+      if(jd<=AL_JDEPTH&&juncFilled(j,k))return (lat<=AL_FACE||jd<=AL_FACE)?1:3;
     }
   }
   return 0;
 }
-// Ряд домов на своей половине полосы; покрытие переулка и его убранство — только у «нижней»
-// ячейки пары (иначе один и тот же переулок строился бы дважды).
-function buildStrip(B,ox,oz,axis,k,seg,rng,ownAlley){
-  const rc=k*CELL+22;                 // ось бывшей проезжей части
+function stripWalk(x,z){ return alleySurf(x,z)===1; }
+function roadStripAt(x,z){ return alleySurf(x,z)===3; }
+
+// ── мелкие помощники геометрии (в мировых координатах, без поворота) ────────
+function gFlatRect(B,color,x0,z0,x1,z1,y){
+  const sx=Math.abs(x1-x0), sz=Math.abs(z1-z0);
+  if(sx<0.02||sz<0.02)return;
+  gFlat(B,color,(x0+x1)/2,y,(z0+z1)/2,sx,sz,0);
+}
+function gTexRect(B,id,x0,z0,x1,z1,y,wuv,tile){
+  const sx=Math.abs(x1-x0), sz=Math.abs(z1-z0);
+  if(sx<0.02||sz<0.02)return;
+  const t=tile||2.5;
+  gTex(B,id,(x0+x1)/2,y,(z0+z1)/2,sx,sz,0,wuv?0:sx/t,wuv?0:sz/t,wuv,t);
+}
+
+// ═══════════ РЯД ДОМОВ ПОЛОСЫ + МОСТОВАЯ ═══════════
+// Дома ставит каждая ячейка на своей половине полосы; мостовую и убранство —
+// только «владелец» (восточная/северная ячейка пары), чтобы не было дублей.
+function buildStrip(B,ox,oz,axis,k,seg,rng,ownTread){
+  const rc=k*CELL+22;
   const u0=seg*CELL-14, u1=seg*CELL+14;
   const side=((axis==='z'?ox:oz)-rc)<0?-1:1;
   const W=(v,u)=>axis==='z'?[rc+v,u]:[u,rc+v];
-  const row=[];                       // [uA,uB,стена со стороны переулка]
-  let u=u0+STRIP_MOUTH+0.15;
-  while(u<u1-STRIP_MOUTH-3.2){
-    let L=6.4+rng()*2.2;
-    if(u+L>u1-STRIP_MOUTH-0.05)L=u1-STRIP_MOUTH-0.05-u;
-    if(L<3.2)break;
-    let cMin=1e9,cMax=-1e9;
-    for(let t=0;t<=4;t++){
-      const c=alleyC(u+L*t/4,k);
-      if(c<cMin)cMin=c;
-      if(c>cMax)cMax=c;
-    }
-    const depth=side<0?cMin+STRIP_FACADE-ALLEY_HW:STRIP_FACADE-cMax-ALLEY_HW;
-    const wallV=side<0?cMin-ALLEY_HW:cMax+ALLEY_HW;
-    if(depth>=2.8){
-      const vMid=side<0?(-STRIP_FACADE+wallV)/2:(STRIP_FACADE+wallV)/2;
-      const p=W(vMid,u+L/2);
-      const fl=2+Math.floor(rng()*3);
-      // shops=true — витрины и вывески в переулок, noAwn=true — без навесов.
-      // withGround: дома стоят на рельефе полосы (она может идти под уклон вдоль дороги)
+  const eB=stripEndKind(axis,k,seg,-1), eE=stripEndKind(axis,k,seg,1);
+  const uA=u0+(eB==='junc'?0:AL_MOUTH), uB=u1-(eE==='junc'?0:AL_MOUTH);
+  const row=[];
+  if(uB-uA>3.2){
+    const nb=Math.max(1,Math.round((uB-uA)/8.4));
+    const st=(uB-uA)/nb;
+    for(let i=0;i<nb;i++){
+      const ua=uA+i*st+0.15, ub=uA+(i+1)*st-0.15;
+      if(ub-ua<2.6)continue;
+      let cMin=1e9,cMax=-1e9;
+      for(let t=0;t<=4;t++){
+        const c=alleyC(axis,ua+(ub-ua)*t/4,k);
+        if(c<cMin)cMin=c; if(c>cMax)cMax=c;
+      }
+      const wallV=side<0?cMin-AL_FACE:cMax+AL_FACE;
+      const dep=side<0?(wallV+AL_DEPTH):(AL_DEPTH-wallV);
+      if(dep<3.0)continue;
+      const vMid=side<0?(-AL_DEPTH+wallV)/2:(AL_DEPTH+wallV)/2;
+      const p=W(vMid,(ua+ub)/2);
+      const fl=2+Math.floor(rng()*4);
+      // shops=true — витрины в переулок, noAwn=true — без навесов (переулок узкий)
       withGround(p[0],p[1],()=>{
-        if(axis==='z')building(B,p[0],p[1],depth,L,fl,rng,true,true);
-        else building(B,p[0],p[1],L,depth,fl,rng,true,true);
+        if(axis==='z')building(B,p[0],p[1],dep,ub-ua,fl,rng,true,true);
+        else building(B,p[0],p[1],ub-ua,dep,fl,rng,true,true);
       });
-      row.push([u,u+L,wallV]);
-    }
-    u+=L+0.25;
-  }
-  if(ownAlley){ // покрытие переулка по его кривой — нуар: тёмная брусчатка, холодный свет
-    const NS=11,du=(u1-u0)/NS;
-    for(let s=0;s<NS;s++){
-      const uu=u0+(s+0.5)*du, c=alleyC(uu,k), p=W(c,uu);
-      if(axis==='z')gFlat(B,ALLEY_COL,p[0],0.105,p[1],2*ALLEY_HW+0.6,du+0.14);
-      else gFlat(B,ALLEY_COL,p[0],0.105,p[1],du+0.14,2*ALLEY_HW+0.6);
+      row.push([ua,ub,wallV]);
     }
   }
-  // v105: свет в переулках убран по максимуму — осталась только холодная гирлянда.
-  // бра (pt ALLEY_PT) включаются только при высоком «Динамические света» (CFG.lightN>=8) — ползунок производительности.
-  const lG=(CFG.lightN|0)>=8&&(Math.abs(k*7+Math.round(uu*0.1))%2===0);
-  for(const r of row){
-    for(const t of[0.3,0.72]){
-      const uu=r[0]+(r[1]-r[0])*t, c=alleyC(uu,k);
-      const y=4.5+0.45*Math.sin(uu*0.16+k*2.1);
-      const a=W(r[2],uu), b=W(c,uu);
-      garland(B,a[0],y,a[1],b[0],y,b[1],0.42,0.55,rng,ALLEY_GARLAND);
-      if(lG){ const l=W(r[2]+(c-r[2])*0.03,uu); pt(B,l[0],3.3,l[1],ALLEY_PT,1.6); }
+  if(ownTread){
+    const tA=u0+(eB==='road'?AL_MOUTH:0), tB=u1-(eE==='road'?AL_MOUTH:0);
+    buildAlleyTread(B,axis,k,tA,tB,rng);
+    if(eB==='road')buildAlleyApron(B,axis,k,u0,1,1,rng);
+    if(eE==='road')buildAlleyApron(B,axis,k,u1,-1,1,rng);
+    if(eB==='ped')buildAlleyApron(B,axis,k,u0,1,2,rng);
+    if(eE==='ped')buildAlleyApron(B,axis,k,u1,-1,2,rng);
+    // точка интереса — переулок должен быть живым
+    const um=(tA+tB)/2, c=alleyC(axis,um,k), q=W(c,um);
+    regSpot(B,q[0],q[1],'alley',1.5,1.5);
+  }
+  // бра на стенах переулка — только если точечные света вообще включены
+  if((CFG.lightN|0)>0&&row.length){
+    for(const uu of[u0+8.5,u1-8.5]){
+      let rr=null;
+      for(const r of row)if(uu>=r[0]&&uu<=r[1]){rr=r;break;}
+      if(!rr)continue;
+      const c=alleyC(axis,uu,k);
+      const sgn=rr[2]>c?1:-1;
+      const l=W(c+sgn*(AL_FACE+0.06),uu);
+      push(B.solid,BOX,0x2a2a33,l[0],3.34,l[1],0,0.14,0.26,0.14);
+      pushNC(B.emi,SPH,ALLEY_PT,l[0],3.2,l[1],0,0.12,0.12,0.12);
+      pt(B,l[0],3.2,l[1],ALLEY_PT,1.5);
+      lap(B,l[0],3.2,l[1],2);
     }
+  }
+}
+// Мостовая переулка: брусчатка в мировых координатах (без шва), бордюр и тротуар
+// вдоль фасадов. Плиты идут по кривой оси; к перекрёсткам ось уже прямая (см. alleyBy).
+function buildAlleyTread(B,axis,k,tA,tB,rng){
+  const rc=k*CELL+22;
+  const W=(v,u)=>axis==='z'?[rc+v,u]:[u,rc+v];
+  const swV=GT_SW0+(hash2i(axis==='x'?7:9,k*31+Math.round(tA/CELL),1234)%3);
+  if(tB-tA>0.6){
+    const N=Math.max(2,Math.ceil((tB-tA)/2.0));
+    for(let s=0;s<N;s++){
+      const ua=tA+(tB-tA)*s/N, ub=tA+(tB-tA)*(s+1)/N, um=(ua+ub)/2;
+      const ca=alleyC(axis,um,k), cb=alleyC(axis,um+0.4,k);
+      const th=Math.atan2(cb-ca,0.4);
+      const len=(ub-ua)/Math.max(0.25,Math.cos(th))+0.22;   // перекрытие продольных плит
+      const ry=axis==='z'?th:Math.PI/2-th;
+      const p=W(ca,um);
+      // v107: брусчатка по ВСЕЙ площади переулка (от фасада до фасада, 2*AL_FACE),
+      // а не узкой тропинкой 2*AL_LANE. Отдельных тротуаров вдоль фасадов больше нет.
+      gTex(B,GT_PAVC,p[0],0.107,p[1],2*AL_FACE,len,ry,0,0,true,ALLEY_PAV_T);
+      for(const sg of[-1,1]){
+        const q=W(ca+sg*(AL_FACE+AL_KERB/2),um);
+        gFlat(B,ALLEY_KERB,q[0],0.109,q[1],AL_KERB,len,ry);
+      }
+    }
+  }
+  // гирлянды поперёк переулка
+  let acc=1e9;
+  for(let s=1;s<=Math.max(2,Math.ceil((tB-tA)/2.0));s++){
+    const um=tA+(tB-tA)*(s-0.4)/Math.max(2,Math.ceil((tB-tA)/2.0)), c=alleyC(axis,um,k);
+    acc+=(tB-tA)/Math.max(2,Math.ceil((tB-tA)/2.0));
+    if(acc<3.4)continue;
+    acc=0;
+    const a=W(c-AL_FACE,um), b=W(c+AL_FACE,um);
+    const y=4.5+0.42*Math.sin(um*0.17+k*2.1);
+    garland(B,a[0],y,a[1],b[0],y,b[1],0.38,0.40,rng,ALLEY_GARLAND);
+  }
+  // арка-перемычка между домами (примерно раз на отрезок)
+  if(tB-tA>12&&(hash2i(axis==='x'?31:37,k*13+seg2i(axis,k,tA),808)&1)===0){
+    const um=tA+6.5+rng()*Math.max(1,(tB-tA-13));
+    const c=alleyC(axis,um,k), a=W(c,um);
+    const ry=axis==='z'?0:Math.PI/2;
+    const wdt=2*AL_FACE;
+    push(B.solid,BOX,0x6a6152,a[0],4.66,a[1],ry,wdt,0.52,0.62);
+    push(B.solid,BOX,SNOW_TOP,a[0],4.96,a[1],ry,wdt+0.12,0.08,0.68);
+    push(B.solid,BOX,0x3a3540,a[0],4.34,a[1],ry,wdt-0.35,0.10,0.44);
+    const o1=axis==='z'?[-1.05,0]:[0,-1.05], o2=axis==='z'?[1.05,0]:[0,1.05];
+    pt(B,a[0]+o1[0],4.18,a[1]+o1[1],0xffd9a0,1.9);
+    pt(B,a[0]+o2[0],4.18,a[1]+o2[1],0xffd9a0,1.9);
+  }
+}
+function seg2i(axis,k,u0){ return Math.round(u0/CELL)+(axis==='x'?1:0); }
+// Устье переулка. kind=1 — живая улица: через створ идут ЕЁ бордюр и тротуар, и
+// мостовая кончается у тротуара (а не у асфальта). kind=2 — пешеходная зона:
+// мостовая доходит до кромки, дальше пешеходное покрытие площади/бульвара.
+function buildAlleyApron(B,axis,k,uEnd,dir,kind,rng){
+  const rc=k*CELL+22;
+  const lo=Math.min(uEnd,uEnd+dir*AL_MOUTH), hi=Math.max(uEnd,uEnd+dir*AL_MOUTH);
+  const sgn=Math.sign(dir);
+  // прямоугольник в координатах полосы: [u0..u1] вдоль, [v0..v1] поперёк
+  const R=(u0,u1,v0,v1)=>axis==='z'
+    ?{x0:rc+v0,z0:u0,x1:rc+v1,z1:u1}
+    :{x0:u0,z0:rc+v0,x1:u1,z1:rc+v1};
+  if(kind===1){
+    // бордюр улицы (1 м) и её тротуар (3 м) — непрерывно поперёк створа
+    const kA=uEnd, kB=uEnd+sgn*1.0, kC=uEnd+sgn*AL_MOUTH;
+    let r=R(kA,kB,-8,8);   gFlatRect(B,AL_SW_COL,r.x0,r.z0,r.x1,r.z1,0.185);
+    r=R(kA,kB,-8,8);       gFlatRect(B,0xe8eef9,r.x0,r.z0,r.x1,r.z1,0.192);
+    r=R(kB,kC,-8,8);       gTexRect(B,GT_SW0,r.x0,r.z0,r.x1,r.z1,0.19,true,2.5);
+  } else {
+    // v107: пешеходная зона — брусчатка по всей ширине переулка (до фасадов, 2*AL_FACE),
+    // отдельного тротуара вдоль фасадов нет (он и есть мостовая).
+    let r=R(lo,hi,-AL_FACE,AL_FACE); gTexRect(B,GT_PAVC,r.x0,r.z0,r.x1,r.z1,0.107,true,ALLEY_PAV_T);
+    for(const sg of[-1,1]){
+      let q=R(lo,hi,sg*(AL_FACE+AL_KERB),sg*AL_FACE); gFlatRect(B,ALLEY_KERB,q.x0,q.z0,q.x1,q.z1,0.109);
+      // за бордюром до кромки — пешеходное покрытие площади
+      q=R(lo,hi,sg*8,sg*(AL_FACE+AL_KERB)); gFlatRect(B,0x82849a,q.x0,q.z0,q.x1,q.z1,0.10);
+    }
+  }
+}
+// Перекрёсток, занятый переулком: прямое пятно мостовой (обе ветви), тротуары,
+// четыре угловых дома. Поперечная улица упирается в эти дома — сквозного проезда нет.
+function buildAlleyJunction(B,cx,cz,rng){
+  const kz=Math.round((cx-22)/CELL), jx=Math.round((cz-22)/CELL);
+  if(!juncFilled(kz,jx))return;
+  const swV=GT_SW0+(hash2i(31,kz*13+jx,77)%3);
+  const S=8;
+  // v107: мостовая по всей ширине переулка (до фасадов, ±AL_FACE), тротуар вдоль фасада убран
+  gTexRect(B,GT_PAVC,cx-AL_FACE,cz-S,cx+AL_FACE,cz+S,0.108,true,ALLEY_PAV_T);
+  for(const sg of[-1,1]){
+    gFlatRect(B,ALLEY_KERB,cx+sg*AL_FACE,cz-S,cx+sg*(AL_FACE+AL_KERB),cz+S,0.110);
+  }
+  // мостовая вдоль X (без центрального квадрата — он уже выложен)
+  for(const sg of[-1,1]){
+    gTexRect(B,GT_PAVC,cx+sg*AL_FACE,cz-AL_FACE,cx+sg*S,cz+AL_FACE,0.108,true,ALLEY_PAV_T);
+    gFlatRect(B,ALLEY_KERB,cx+sg*AL_FACE,cz+sg*AL_FACE,cx+sg*(AL_FACE+AL_KERB),cz+sg*(AL_FACE+AL_KERB),0.11);
+  }
+  for(const sx of[-1,1])for(const sz of[-1,1]){
+    gFlatRect(B,ALLEY_KERB,cx+sx*AL_FACE,cz+sz*AL_FACE,cx+sx*(AL_FACE+AL_KERB),cz+sz*(AL_FACE+AL_KERB),0.110);
+    // угловой дом: от фасада до кромки перекрёстка (8 м)
+    const w=(S-AL_FACE), d=(S-AL_FACE);
+    const hx=cx+sx*(AL_FACE+w/2), hz=cz+sz*(AL_FACE+d/2);
+    const fl=2+Math.floor(rng()*3);
+    withGround(hx,hz,()=>building(B,hx,hz,w,d,fl,rng,true,true));
+  }
+  // фонарик на углу — ориентир на перекрёстке переулков
+  if((CFG.lightN|0)>0){
+    const lx=cx+AL_FACE+0.1, lz=cz+AL_FACE+0.1;
+    push(B.solid,BOX,0x2a2a33,lx,3.34,lz,0,0.14,0.26,0.14);
+    pushNC(B.emi,SPH,ALLEY_PT,lx,3.2,lz,0,0.12,0.12,0.12);
+    pt(B,lx,3.2,lz,ALLEY_PT,1.5);
+    lap(B,lx,3.2,lz,2);
   }
 }
 
@@ -3837,8 +4073,12 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   gFlat(B,0xe8eef9,ox+CURB_MID,0.192,oz,CURB_W,CORE+2*SW_W);
   for(const sx of[-1,1])for(const sz of[-1,1])
     gFlat(B,0xe8eef9,ox+sx*CURB_MID,0.192,oz+sz*CURB_MID,0.4,0.4);
-  const pedXp=isPedX(ix,iz), pedXm=isPedX(ix-1,iz);
-  const pedZp=isPedZ(iz,ix), pedZm=isPedZ(iz-1,ix);
+  // v113: флаги пешеходных улиц — по тем же линиям и семействам, что и roadClosed.
+  // Раньше E/W-полосы смотрели в isPedX, а roadClosed('x') — в isPedX(другая линия):
+  // из-за рассинхрона улица считалась «застроенной» и «пешеходной» одновременно,
+  // и переулок на ней молча превращался в серое пятно.
+  const pedXp=isPedZ(ix,iz), pedXm=isPedZ(ix-1,iz);
+  const pedZp=isPedX(iz,ix), pedZm=isPedX(iz-1,ix);
   for(const [dx,dz] of[[1,0],[-1,0],[0,1],[0,-1]]){
     const rx=ox+dx*18, rz=oz+dz*18;
     const horiz=dx!==0;
@@ -3885,17 +4125,29 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   for(const sx of[-1,1])for(const sz of[-1,1]){
     const cx=ox+sx*18, cz=oz+sz*18;
     const px=sx>0?pedXp:pedXm, pz=sz>0?pedZp:pedZm;
+    // v113: перекрёсток, занятый переулком, асфальтом не покрываем — его пятно
+    // (мостовая + угловые дома) строит buildAlleyJunction, иначе под домами
+    // оставалась бы проезжая часть.
+    const lx=sx>0?ix:ix-1, lz=sz>0?iz:iz-1;
+    if(juncFilled(lx,lz))continue;   // v113: пятно занято переулком (мостовая + дома)
     if(px&&pz){ gFlat(B,0x82849a,cx,0.10,cz,8,8); continue; }
     gTex(B,GT_ASPHC,cx,0.062,cz,8,8,0,1,1);
   }
+  // v110: перекрёсток двух переулков — мощёный «пятак» с фонарём
+  // (рисует ровно одна ячейка — та, для которой это +x/+z угол)
+  buildAlleyJunction(B,ox+22,oz+22,rng);
   // Пешеходные переходы (зебры) — по линиям тротуаров через дорожные полосы, у перекрёстков:
   // именно здесь авторежим и пешеходы пересекают дороги (линии x/z=44k±11.5).
   // Каждую полосу обслуживает одна ячейка (N и E), соседние достраивают S и W — без дублей.
-  if(!pedZp&&!roadClosed('x',iz,ix)){ // v95: через застроенный отрезок перехода нет
+  // v107: зебра не нужна на оси, в которую упирается устье переулка (брусчатка уже
+  // доходит до кромки — переход "перед брусчаткой" бессмыслен). Плюс исходный guard
+  // (отрезок дороги застроен). Прямоугольник: зебра пересекает x-дорогу на z=oz+22 —
+  // пропускаем, если z-переулок в этом углу закрыт (устье на этой линии).
+  if(!pedZp&&!roadClosed('x',iz,ix)&&!roadClosed('z',ix,iz)){
     gTex(B,GT_ZEB,ox-11.5,0.095,oz+22,3,16,0,1,1);
     gTex(B,GT_ZEB,ox+11.5,0.095,oz+22,3,16,0,1,1);
   }
-  if(!pedXp&&!roadClosed('z',ix,iz)){
+  if(!pedXp&&!roadClosed('z',ix,iz)&&!roadClosed('x',iz,ix)){
     gTex(B,GT_ZEB,ox+22,0.095,oz-11.5,3,16,Math.PI/2,1,1);
     gTex(B,GT_ZEB,ox+22,0.095,oz+11.5,3,16,Math.PI/2,1,1);
   }
@@ -4338,7 +4590,7 @@ function buildChunk(ix,iz){
   else if(type==='bigpark')buildBigPark(B,ox,oz,ix,iz,rng);
   GFOLLOW=0; GY=0;
   pruneAwnings(B);   // v94: убираем навесы, которые врезаются в соседние дома или друг в друга
-  const entry={meshes:[],anchors:B.anchors,aabbs:B.aabbs,spots:B.spots};
+  const entry={meshes:[],anchors:B.anchors,aabbs:B.aabbs,spots:B.spots,lamps:B.lamps};
   for(const a of B.aabbs)obstAdd(a);
   navInvalidateRect(ox-24,oz-24,ox+24,oz+24);
   const addStatic=(g,mat)=>{const m=new THREE.Mesh(g,mat);m.matrixAutoUpdate=false;m.updateMatrix();chunkGroup.add(m);entry.meshes.push(m);return m;};
@@ -4397,7 +4649,7 @@ function updateChunks(px,pz,budget){
     try{buildChunk(q[i][0],q[i][1]);} // v45: защита кадра от падения строителя
     catch(e){
       const n=(chunkFail.get(ck)||0)+1;chunkFail.set(ck,n);
-      if(n>=3){chunks.set(ck,{meshes:[],anchors:[],aabbs:[],spots:[]});console.warn('chunk skipped after',n,'failures:',ck,e&&e.message);}
+      if(n>=3){chunks.set(ck,{meshes:[],anchors:[],aabbs:[],spots:[],lamps:[]});console.warn('chunk skipped after',n,'failures:',ck,e&&e.message);}
     }
     if(performance.now()-t0>8)break;
   }
@@ -4425,6 +4677,17 @@ function nearbyAABBs(px,pz){
   for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
     const e=chunks.get((pcx+dx)+','+(pcz+dz));
     if(e) for(const a of e.aabbs) out.push(a);
+  }
+  return out;
+}
+function nearbyLamps(px,pz,R){
+  R=R||1;
+  const pcx=Math.floor(px/CELL),pcz=Math.floor(pz/CELL),out=[];
+  for(let dx=-R;dx<=R;dx++)for(let dz=-R;dz<=R;dz++){
+    const e=chunks.get((pcx+dx)+','+(pcz+dz));
+    if(!e||!e.lamps)continue;
+    const a=e.lamps;
+    for(let i=0;i<a.length;i+=4)out.push([a[i],a[i+1],a[i+2],a[i+3]]);
   }
   return out;
 }
@@ -4676,6 +4939,11 @@ const NAV_DX=[1,-1,0,0,1,1,-1,-1], NAV_DZ=[0,0,1,-1,1,-1,1,-1];
 
 // ── Проходимая поверхность: 0 — нельзя, 1 — тротуар/пешеходная зона, 2 — переход ──
 function navSurface(x,z){
+  // v113: переулок проверяем ДО общих правил — иначе «переход» у устья и кольцо
+  // тротуара перекрывали дома переулка (навигация считала стену проходимой).
+  {const a0=alleySurf(x,z);
+   if(a0===3)return 3;
+   if(a0===1)return 1;}
   const bx=Math.round(x/CELL)*CELL, bz=Math.round(z/CELL)*CELL;
   const dx=Math.abs(x-bx), dz=Math.abs(z-bz);
   const lat=Math.max(dx,dz);
@@ -4694,34 +4962,9 @@ function navSurface(x,z){
   // пешеходные улицы: проезжая часть тоже пешеходная
   if(rx<=13.9&&isPedX(kx,Math.round(z/CELL)))return 1;
   if(rz<=13.9&&isPedZ(kz,Math.round(x/CELL)))return 1;
-// v101: поперечный «мостик» у перекрёстка, когда обе соседние полосы застроены — по нему можно пересечь переулок поперёк.
-  const sgZ=Math.round(z/CELL), sgX=Math.round(x/CELL);
-  if(stripCross(x,z,'z',kx,sgZ)||stripCross(x,z,'x',kz,sgX))return 1;
-  // v95: переулки в застроенных полосах и их устья у торцов
-  if(stripWalk(x,z))return 1;
-  // v104: застроенная полоса между устьями, вне переулка/мостика — стена (3), не «просто 0»
-  if(roadStripAt(x,z))return 3;
   return 1;
 }
-function roadStripAt(x,z){
-  const kx=Math.round((x-22)/CELL), rx0=kx*CELL+22;
-  if(Math.abs(x-rx0)<=8.15){
-    const sg=Math.round(z/CELL), ez=Math.abs(z-sg*CELL);
-    if(ez<=13.95&&roadClosed('z',kx,sg)){
-      if(!(Math.abs(x-(rx0+alleyC(z,kx)))<=ALLEY_HW+0.20)&&!(ez>=13.95-STRIP_MOUTH))return true;
-    }
-  }
-  const kz=Math.round((z-22)/CELL), rz0=kz*CELL+22;
-  if(Math.abs(z-rz0)<=8.15){
-    const sg=Math.round(x/CELL), ex=Math.abs(x-sg*CELL);
-    if(ex<=13.95&&roadClosed('x',kz,sg)){
-      if(!(Math.abs(z-(rz0+alleyC(x,kz)))<=ALLEY_HW+0.20)&&!(ex>=13.95-STRIP_MOUTH))return true;
-    }
-  }
-  return false;
-}
-// v101: если обе полосы у перекрёстка застроены — устье становится «мостиком» 2.8 м поперёк, чтобы переулки пересекались.
-// (уже учтено в navSurface через stripCross; здесь не дублируем)
+// v110: проходимость переулков и их устьев — в stripWalk (переходов через улицу нет).
 // препятствие с запасом под радиус пешехода
 function navBlocked(x,z,m){
   const R=m===undefined?0.34:m;
@@ -5838,9 +6081,17 @@ function buildCarMesh(rng){
   if(emi.length)g.add(new THREE.Mesh(mergeGeos(emi),MAT_EMISSIVE));
   return g;
 }
+// v113: конец отрезка упирается в застроенный перекрёсток (переулок его занял) —
+// сквозного проезда нет, это тупик. Раньше машины ехали «в лоб» переулку и
+// останавливались в нём, а при полном ИИ оказывались между домами.
+function segDeadEnd(axis,k,seg){
+  if(axis==='z')return juncFilled(k,seg-1)||juncFilled(k,seg);
+  return juncFilled(seg-1,k)||juncFilled(seg,k);
+}
 function isRoadSeg(axis,k,seg){
   if(axis==='x'?isPedX(k,seg):isPedZ(k,seg))return false;
   if(roadClosed(axis,k,seg))return false;   // v95: улица застроена — проезда нет
+
   // v96/v99: серия закрытых отрезков целиком непроходима для машин (не только точка спавна)
   if(roadClosed(axis,k,seg-1)||roadClosed(axis,k,seg+1))return false;
   if(k%2===0){
@@ -5851,18 +6102,25 @@ function isRoadSeg(axis,k,seg){
 }
 // v99: расстояние до ближайшего застроенного отрезка впереди по ходу машины (для разворота ДО стены)
 function roadClosedAhead(c){
-  const axis=c.axis,k=c.k,dir=c.dir;
+  const axis=carGeomAxis(c.axis),k=c.k,dir=c.dir;
   const seg=Math.floor((c.pos+22)/CELL);
-  for(let s=1;s<=6;s++){
+  for(let s=0;s<=5;s++){
     const sg=seg+dir*s;
-    if(roadClosed(axis,k,sg)||roadClosed(axis,k,sg-1)||roadClosed(axis,k,sg+1))return (sg*CELL+22-c.pos)*dir;
+    if(!isRoadSeg(axis,k,sg)){
+      const edge=dir>0?sg*CELL-22:sg*CELL+22;
+      return (edge-c.pos)*dir;
+    }
+    // v113: дальний торец отрезка упирается в застроенный перекрёсток — стена
+    const jl=dir>0?sg:sg-1;
+    const kz=axis==='z'?k:jl, jx=axis==='z'?jl:k;
+    if(juncFilled(kz,jx))return (jl*CELL+22-dir*8-c.pos)*dir;
   }
   return Infinity;
 }
 function roadEndDist(c){
   const seg=Math.floor((c.pos+22)/CELL);
   const sg=seg+(c.dir>0?1:-1);
-  if(!isRoadSeg(c.axis,c.k,sg))return Math.abs((c.dir>0?sg*CELL-22:sg*CELL+22)-c.pos);
+  if(!isRoadSeg(carGeomAxis(c.axis),c.k,sg))return Math.abs((c.dir>0?sg*CELL-22:sg*CELL+22)-c.pos);
   return Infinity;
 }
 // v72: наклон машины по уклону дороги вдоль хода движения (вбок дороги не наклоняются)
@@ -5903,16 +6161,50 @@ function respawnCar(c,near){
       const px=p.P.g.position.x,pz=p.P.g.position.z;
       if(Math.abs(px-wx)<4.4&&Math.abs(pz-wz)<6.4){dMin=0;break;}
     }
-    // v99: не спавнить машину в/перед застроенным отрезком или его соседом (выезд закрыт)
-    if(isRoadSeg(axis,k,seg)&&dMin>=9&&!roadClosed(axis,k,seg-1)&&!roadClosed(axis,k,seg+1)&&!roadClosed(axis,k,seg)){best={axis,k,dir,lane,pos,speed};break;}
-    if(dMin>bestScore){bestScore=dMin;best={axis,k,dir,lane,pos,speed};}
+    // v99/v110: только открытая дорога, и не «в лоб» переулку
+    const okRoad=carSpotOk(axis,k,seg,dir);
+    if(okRoad&&dMin>=9){best={axis,k,dir,lane,pos,speed};break;}
+    // v110: запасной вариант тоже обязан быть на открытой дороге. Раньше при 40 неудачах
+    // машина ставилась в первый попавшийся отрезок — в том числе внутрь переулка, где
+    // она тут же застревала между домами.
+    if(okRoad&&dMin>bestScore){bestScore=dMin;best={axis,k,dir,lane,pos,speed};}
   }
+  if(!best){
+    // вокруг сплошные переулки — детерминированный поиск открытой дороги у игрока
+    const pkx=Math.round((player.x-22)/CELL), pkz=Math.round((player.z-22)/CELL);
+    for(let r=1;r<=12&&!best;r++){
+      for(let kk=pkx-r;kk<=pkx+r&&!best;kk++)for(let ss=pkz-r;ss<=pkz+r&&!best;ss++){
+        const dir=1,lane=-3.6,pos=ss*CELL+10;
+        if(carSpotOk('z',kk,ss,dir)){best={axis:'z',k:kk,dir,lane,pos,speed:rand2(rng,3.5,6)};break;}
+        if(carSpotOk('x',kk,ss,dir)){best={axis:'x',k:kk,dir,lane,pos,speed:rand2(rng,3.5,6)};break;}
+      }
+    }
+  }
+  if(!best)return false;
   c.axis=best.axis;c.k=best.k;c.dir=best.dir;c.lane=best.lane;c.pos=best.pos;c.speed=best.speed;c.v=best.speed;
   const tr=c.axis==='x'?(c.dir>0?0:Math.PI):(c.dir>0?Math.PI/2:-Math.PI/2);
   c.ry=tr;
   if(c.axis==='x'){const wx=c.k*CELL+22+c.lane;c.g.position.set(wx,groundY(wx,c.pos)+0.06,c.pos);c.g.rotation.y=c.ry;}
   else{const wz=c.k*CELL+22+c.lane;c.g.position.set(c.pos,groundY(c.pos,wz)+0.06,wz);c.g.rotation.y=c.ry;}
   carTilt(c);
+  return true;
+}
+// v110: место годится для машины, только если впереди есть открытая дорога минимум на
+// два отрезка и рядом нет застроенных: иначе машина сразу упирается в переулок и
+// «застревает» (разворот → респавн), а игрок видит брошенные машины у переулков.
+// v113: у машины ось названа по КООРДИНАТЕ линии (axis='x' — дорога при x=k*CELL+22,
+// едет вдоль Z), а у геометрии — по НАПРАВЛЕНИЮ дороги (axis='z' — дорога при x=k*CELL+22).
+// Из-за этой путаницы машины проверяли закрытие ПОПЕРЕЧНОЙ улицы и спокойно въезжали
+// в застроенный переулок: это и были «машины, вросшие в стену» на перекрёстках.
+function carGeomAxis(axis){ return axis==='x'?'z':'x'; }
+function carSpotOk(axis,k,seg,dir){
+  const ax=carGeomAxis(axis);
+  // v113: место годится, только если впереди два проезжих отрезка И нет тупика
+  // в застроенный перекрёсток (иначе машина встанет «носом в дом» у переулка)
+  if(!isRoadSeg(ax,k,seg))return false;
+  if(!isRoadSeg(ax,k,seg+dir)||!isRoadSeg(ax,k,seg+dir*2))return false;
+  if(segDeadEnd(ax,k,seg)||segDeadEnd(ax,k,seg+dir))return false;
+  return true;
 }
 let carSeq=0;
 const xWinners=new Set();
@@ -5983,10 +6275,32 @@ function updateCars(dt){
       const vis=(cdx0*cdx0+cdz0*cdz0)<cr2C;
       if(c.g.visible!==vis)c.g.visible=vis;
     }
+    // v113: страховка. Внутри застроенного перекрёстка проезжей части нет — если
+    // машина там оказалась (дальний LOD, погоня, респавн), сразу уводим её на дорогу.
+    {
+      const ax=carGeomAxis(c.axis);
+      const jl=Math.round((c.pos-22)/CELL), jd=Math.abs(c.pos-(jl*CELL+22));
+      if(jd<=8){
+        const kz2=ax==='z'?c.k:jl, jx2=ax==='z'?jl:c.k;
+        if(juncFilled(kz2,jx2)){respawnCar(c,false);}
+      }
+    }
     const cx0=c.g.position.x,cz0=c.g.position.z;
     if(CAI.far){
       const cdx=cx0-player.x,cdz=cz0-player.z;
       if(cdx*cdx+cdz*cdz>cFar2){
+        // v110: дальняя машина больше не проезжает сквозь переулки. Раньше вне зоны
+        // полного ИИ стены не проверялись вовсе: машина въезжала в застроенный отрезок
+        // и, подойдя к игроку ближе, оказывалась между домами — «застрявшие автомобили».
+        {
+          // v113: и текущий отрезок, и тот, что впереди, обязаны быть проезжими —
+          // иначе машина окажется в тупике у переулка и «врастёт» в дом.
+          const sg0=Math.floor((c.pos+22)/CELL);
+          const sgF=Math.floor((c.pos+c.dir*(c.speed*dt+7)+22)/CELL);
+          if(!isRoadSeg(carGeomAxis(c.axis),c.k,sg0)||!isRoadSeg(carGeomAxis(c.axis),c.k,sgF)||roadClosedAhead(c)<6){
+            respawnCar(c,false);continue;
+          }
+        }
         c.v=c.speed;
         c.pos+=c.dir*c.v*dt;
         if(c.axis==='x'){const wx=c.k*CELL+22+c.lane;c.g.position.set(wx,groundY(wx,c.pos)+0.06,c.pos);}
@@ -6153,76 +6467,72 @@ scene.add(skyGroup);
   g.setAttribute('size',new THREE.Float32BufferAttribute(ps,1));
   skyGroup.add(new THREE.Points(g,MAT_SKY_PTS));
 }
+// v108: ТОЧЕЧНЫЕ СВЕТА — только фонари и фонарики в переулках.
+// Раньше в сцене ВСЕГДА висели 12 PointLight, и они цеплялись к любым «якорям»:
+// ёлкам, памятникам, лавочкам и даже машинам. Ползунок лишь гасил лишние, но все
+// 12 оставались в шейдере — это и съедало кадр. Теперь пул собирается ровно по
+// настройке (0–8, шаг 2), а кандидаты — только фонари (kind=1) и бра в переулках
+// (kind=2): луна + фонари, как и просили.
+const PT_LIGHT_MAX=8;
+const PT_LIGHT_R2=2600;     // ~51 м: дальше фонарь в тумане всё равно не виден
 const dynLights=[];
-for(let i=0;i<12;i++){
-  const l=new THREE.PointLight(0xffd9a0,0,30,1.8);
-  scene.add(l);
-  dynLights.push(l);
+function syncLightPool(){
+  const n=clamp(CFG.lightN|0,0,PT_LIGHT_MAX);
+  while(dynLights.length>n){const l=dynLights.pop();scene.remove(l);}
+  while(dynLights.length<n){
+    const l=new THREE.PointLight(0xffd9a0,0,28,1.8);
+    l.userData.t=null;
+    scene.add(l);
+    dynLights.push(l);
+  }
 }
 let lightTimer=0;
 function updateDynLights(dt){
-  const LIM=clamp(CFG.lightN|0,0,12);
+  const n=dynLights.length;
+  if(!n)return;
   lightTimer-=dt;
   if(lightTimer<=0){
-    lightTimer=0.5;
+    lightTimer=0.35;
     const cand=[];
-    const anchors=nearbyAnchors(player.x,player.z,2);
-    for(const a of anchors){
-      if(a[1]>=5)continue;
+    for(const a of nearbyLamps(player.x,player.z,2)){
       const dx=a[0]-player.x,dz=a[2]-player.z,d2=dx*dx+dz*dz;
-      if(d2<3600)cand.push({x:a[0],y:a[1]+groundY(a[0],a[2]),z:a[2],d2,claimed:false});
+      if(d2<PT_LIGHT_R2)cand.push({x:a[0],y:a[1]+groundY(a[0],a[2]),z:a[2],d2,kind:a[3]||1,claimed:false});
     }
-    for(const c of cars){
-      const wx=c.g.position.x,wz=c.g.position.z;
-      const dx=wx-player.x,dz=wz-player.z,d2=dx*dx+dz*dz;
-      if(d2<3600)cand.push({x:wx,y:groundY(wx,wz)+1.2,z:wz,d2,claimed:false,car:c});
-    }
-    cand.sort((p,q)=>(p.d2-q.d2)||((q.car?1:0)-(p.car?1:0)));
-    for(let li=0;li<dynLights.length;li++){
-      const l=dynLights[li];
-      if(li>=LIM){l.userData.t=null;continue;}
+    cand.sort((p,q)=>(p.d2-q.d2)||((p.kind===2?1:0)-(q.kind===2?1:0)));
+    for(const l of dynLights){
       const t=l.userData.t;
       if(!t)continue;
-      const dx=t.x-player.x,dz=t.z-player.z;
-      const d2v=dx*dx+dz*dz;
-      let n=null;
-      if(t.car){
-        for(const c of cand){if(c.car===t.car){n=c;break;}}
-      }else{
-        for(const c of cand){if(!c.car&&!c.claimed&&(c.x-t.x)*(c.x-t.x)+(c.z-t.z)*(c.z-t.z)<1){n=c;break;}}
+      let keep=-1;
+      for(let i=0;i<cand.length;i++){
+        const c=cand[i];
+        if(!c.claimed&&(c.x-t.x)*(c.x-t.x)+(c.z-t.z)*(c.z-t.z)<2.25){keep=i;break;}
       }
-      if(n&&d2v<4900){n.claimed=true;l.userData.t=n;}
+      if(keep>=0){cand[keep].claimed=true;l.userData.t=cand[keep];}
       else l.userData.t=null;
     }
-    for(let li=0;li<dynLights.length;li++){
-      const l=dynLights[li];
-      if(li>=LIM)continue;
+    for(const l of dynLights){
       if(l.userData.t)continue;
       for(const c of cand){
         if(c.claimed)continue;
-        c.claimed=true;
-        l.userData.t=c;
-        l.position.set(c.x,c.y,c.z);
+        c.claimed=true;l.userData.t=c;
+        l.position.set(c.x,c.y-0.35,c.z);
         break;
       }
     }
   }
-  for(let li=0;li<dynLights.length;li++){
-    const l=dynLights[li];
-    if(li>=LIM){l.visible=false;l.intensity=0;continue;}
-    l.visible=true;
+  for(const l of dynLights){
     const t=l.userData.t;
     let tgt=0;
     if(t){
       const d=Math.hypot(t.x-player.x,t.z-player.z);
-      tgt=52*clamp(1-(d-30)/15,0,1);
+      tgt=(t.kind===2?26:44)*clamp(1-(d-24)/20,0,1); // ближние фонари греют, дальние гаснут
+      l.color.setHex(t.kind===2?ALLEY_PT:0xffd9a0);
     }
-    l.intensity=lerp(l.intensity,tgt,Math.min(1,dt*2));
-    if(l.intensity<0.4&&tgt===0)l.intensity=0;
-    if(t&&l.intensity>0.4){
-      l.position.x=lerp(l.position.x,t.x,0.25);
-      l.position.y=lerp(l.position.y,t.y,0.25);
-      l.position.z=lerp(l.position.z,t.z,0.25);
+    l.intensity=lerp(l.intensity,tgt,Math.min(1,dt*2.4));
+    if(t&&l.intensity>0.25){
+      l.position.x=lerp(l.position.x,t.x,0.22);
+      l.position.y=lerp(l.position.y,t.y-0.35,0.22);
+      l.position.z=lerp(l.position.z,t.z,0.22);
     }
   }
 }
@@ -6746,6 +7056,7 @@ function applySettings(){
   setLabel('pedN',CFG.pedN+'%');
   const syncInput=k=>{const r=document.querySelector('input[data-k="'+k+'"]');if(r&&+r.value!==CFG[k])r.value=CFG[k];};
   syncInput('pedN');syncInput('resIdx');syncInput('lightN');
+  syncLightPool();
 }
 document.querySelectorAll('.switch').forEach(sw=>{
   const k=sw.dataset.k;
