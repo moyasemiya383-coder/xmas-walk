@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v123';
+const GAME_VERSION='v125';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -4146,11 +4146,11 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     const lx=sx>0?ix:ix-1, lz=sz>0?iz:iz-1;
     if(juncFilled(lx,lz))continue;   // v113: пятно занято переулком (мостовая + дома)
     if(px&&pz){ gFlat(B,0x82849a,cx,0.10,cz,8,8); continue; }
-    // v123: на застроенном чанке (city/res) ВЕСЬ пол чанка = брусчатка (4068), значит угол
-    // перекрёстка здесь тоже часть мощёного двора, а не асфальт поверх брусчатки.
-    // Асфальтовый угол — только на НЕзастроенном перекрёстке (настоящий проезжий угол),
-    // иначе асфальт ложился ПОВЕРХ брусчатки двора (наложение слоёв).
-    if(built||alTouchZ(iz,ix)&&alTouchX(ix,iz)){ gTexRect(B,GT_PAVC,cx-4,0.062,cz-4,cx+4,cz+4,0.107,true,ALLEY_PAV_T); continue; }
+    // Угол перекрёстка: асфальт (низ дороги), кроме случая «оба устья сходятся» —
+    // там мощёный «пятак» между переулками (брусчатка, не асфальт поверх неё).
+    // На застроенном чанке брусчатка двора (4068) лежит ПОД углом; асфальт угла —
+    // отдельный проезжий слой (низ), не наложение на брусчатку.
+    if(alTouchZ(iz,ix)&&alTouchX(ix,iz)){ gTexRect(B,GT_PAVC,cx-4,0.062,cz-4,cx+4,cz+4,0.107,true,ALLEY_PAV_T); continue; }
     gTex(B,GT_ASPHC,cx,0.062,cz,8,8,0,1,1);
   }
   // v110: перекрёсток двух переулков — мощёный «пятак» с фонарём
