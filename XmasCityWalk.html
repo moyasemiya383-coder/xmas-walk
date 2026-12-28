@@ -72,7 +72,7 @@
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
-<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни…</div><div class="bar"><div id="prog"></div></div></div>
+<div id="loader"><div id="loaderMsg">Зажигаем рождественские огни…</div><div class="bar"><div id="prog"></div></div><button id="btnCopyErr" class="copy-btn" style="display:none;margin-top:10px;padding:6px 12px;font-size:13px;cursor:pointer;border-radius:6px;border:1px solid #5a6a7a;background:#2a3440;color:#e8eef5;" onclick="copyErr()">📋 Копировать текст ошибки</button></div>
 <input id="focusCatch" type="range" min="0" max="0" step="1" aria-hidden="true" tabindex="0">
 <div id="keyToast"></div>
 
@@ -281,13 +281,36 @@ if(__xmasStarted)return; __xmasStarted=true;
 // Показ ошибки на экране загрузки (для ТВ-боксов и старых WebView без консоли)
 function showFatal(msg){
   try{
+    showFatalUI(msg);
+  }catch(e){}
+}
+window.showFatal=showFatal;
+
+// v119: кнопка «Копировать текст ошибки» — видна только при showFatal, кладёт
+// текст в буфер обмена (navigator.clipboard с фолбэком на execCommand) и на 2 с
+// показывает подтверждение «Скопировано».
+window.__lastErr='';
+function copyErr(){
+  const t=window.__lastErr||document.getElementById('loaderMsg')&&document.getElementById('loaderMsg').textContent||'';
+  const btn=document.getElementById('btnCopyErr');
+  if(!t){if(btn)btn.textContent='⚠ Нет текста ошибки';setTimeout(()=>{if(btn)btn.textContent='📋 Копировать текст ошибки';},2000);return;}
+  const ok=()=>{if(btn){btn.textContent='✅ Скопировано';setTimeout(()=>{if(btn)btn.textContent='📋 Копировать текст ошибки';},2000);}};
+  const fail=()=>{if(btn){btn.textContent='❌ Не вышло — выделите и скопируйте вручную';setTimeout(()=>{if(btn)btn.textContent='📋 Копировать текст ошибки';},3000);}};
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok).catch(fail);}
+  else{try{const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();ta.setSelectionRange(0,t.length);const ok2=document.execCommand('copy');document.body.removeChild(ta);ok2?ok():fail();}catch(e){fail();}}
+}
+function showFatalUI(msg){
+  window.__lastErr=msg||'';
+  try{
     const ld=document.getElementById('loader');
     if(ld&&ld.classList.contains('hide'))return;
     const lm=document.getElementById('loaderMsg');
     if(lm){lm.textContent='⚠ '+msg;lm.style.whiteSpace='pre-wrap';lm.style.fontSize='13px';lm.style.maxWidth='82vw';lm.style.textAlign='center';}
+    const b=document.getElementById('btnCopyErr');
+    if(b)b.style.display='inline-block';
   }catch(e){}
 }
-window.showFatal=showFatal;
+window.showFatalUI=showFatalUI;
 
 // ═══════════════════ UTILS ═══════════════════
 const TAU = Math.PI*2;
@@ -4145,7 +4168,7 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     // (!cls). Если хоть одна полоса у угла закрыта (застроена, двор, заход переулка)
     // — угол это часть мощёного двора/переулка: брусчатка, асфальта в застроенном
     // чанке быть не должно ни на угле, ни на полосе.
-    const anyClosed=(sx2,sz2)=>{const ax2=sx2!==0?'z':'x';let kk2,sg2;if(ax2==='z'){kk2=sz2>0?iz:iz-1;sg2=ix;}else{kk2=sx2>0?ix:ix-1;sg2=iz;}return !ped&&roadClosed(ax2,kk2,sg2);};
+    const anyClosed=(sx2,sz2)=>{const ax2=sx2!==0?'z':'x';let kk2,sg2;if(ax2==='z'){kk2=sz2>0?iz:iz-1;sg2=ix;}else{kk2=sx2>0?ix:ix-1;sg2=iz;}return roadClosed(ax2,kk2,sg2);};
     if(anyClosed(1,0)||anyClosed(-1,0)||anyClosed(0,1)||anyClosed(0,-1)||(alTouchZ(iz,ix)&&alTouchX(ix,iz))){ gTexRect(B,GT_PAVC,cx-4,0.062,cz-4,cx+4,cz+4,0.107,true,ALLEY_PAV_T); continue; }
     gTex(B,GT_ASPHC,cx,0.062,cz,8,8,0,1,1);
   }
@@ -7232,7 +7255,7 @@ function boot(){
   const t0=performance.now();
   while(bootList.length&&performance.now()-t0<12){
     const [dx,dz]=bootList.shift();
-    try{buildChunk(dx,dz);}catch(e){showFatal('Ошибка генерации города: '+e.message);throw e;}
+    try{buildChunk(dx,dz);}catch(e){showFatal('Ошибка генерации города: '+(e&&e.message||e));bootList.length=0;el.prog.style.width='100%';}
   }
   el.prog.style.width=(100*(1-bootList.length/bootTotal))+'%';
   el.loaderMsg.textContent=bootMsgs[Math.min(bootMsgs.length-1,Math.floor((1-bootList.length/bootTotal)*bootMsgs.length))];
@@ -7247,7 +7270,7 @@ boot();
 }
 window.__xmasStart=__xmasMain;
 (function(){
-  function __maybeStart(){ if(window.THREE&&window.THREE.WebGLRenderer) __xmasMain(); }
+  function __maybeStart(){ try{ if(window.THREE&&window.THREE.WebGLRenderer) __xmasMain(); }catch(e){ showFatal('Ошибка запуска города: '+(e&&e.message||e)); } }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',__maybeStart);
   else __maybeStart();
 })();
