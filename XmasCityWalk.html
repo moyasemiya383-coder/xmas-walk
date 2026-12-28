@@ -3940,23 +3940,19 @@ function buildStrip(B,ox,oz,axis,k,seg,rng,ownTread){
 function buildAlleyTread(B,axis,k,tA,tB,rng){
   const rc=k*CELL+22;
   const W=(v,u)=>axis==='z'?[rc+v,u]:[u,rc+v];
-  const swV=GT_SW0+(hash2i(axis==='x'?7:9,k*31+Math.round(tA/CELL),1234)%3);
+  // v114: ОДНА текстура мостовой на ВЕСЬ застроенный отрезок (от фасада до фасада,
+  // 2*AL_FACE поперёк, tA..tB вдоль), а не набор продольных плит — никаких стыков/косяков
+  // на поворотах и границах сегментов. Поворот по оси переулка.
   if(tB-tA>0.6){
-    const N=Math.max(2,Math.ceil((tB-tA)/2.0));
-    for(let s=0;s<N;s++){
-      const ua=tA+(tB-tA)*s/N, ub=tA+(tB-tA)*(s+1)/N, um=(ua+ub)/2;
-      const ca=alleyC(axis,um,k), cb=alleyC(axis,um+0.4,k);
-      const th=Math.atan2(cb-ca,0.4);
-      const len=(ub-ua)/Math.max(0.25,Math.cos(th))+0.22;   // перекрытие продольных плит
-      const ry=axis==='z'?th:Math.PI/2-th;
-      const p=W(ca,um);
-      // v107: брусчатка по ВСЕЙ площади переулка (от фасада до фасада, 2*AL_FACE),
-      // а не узкой тропинкой 2*AL_LANE. Отдельных тротуаров вдоль фасадов больше нет.
-      gTex(B,GT_PAVC,p[0],0.107,p[1],2*AL_FACE,len,ry,0,0,true,ALLEY_PAV_T);
-      for(const sg of[-1,1]){
-        const q=W(ca+sg*(AL_FACE+AL_KERB/2),um);
-        gFlat(B,ALLEY_KERB,q[0],0.109,q[1],AL_KERB,len,ry);
-      }
+    const u0=Math.min(tA,tB), u1=Math.max(tA,tB);
+    const c0=alleyC(axis,u0,k), c1=alleyC(axis,u1,k);
+    const ang=axis==='z'?Math.atan2(c1-c0,u1-u0):Math.PI/2-Math.atan2(c1-c0,u1-u0);
+    const p0=W(c0,u0), p1=W(c1,u1);
+    const dx=p1[0]-p0[0], dz=p1[1]-p0[1], len=Math.hypot(dx,dz);
+    gTexRect(B,GT_PAVC,p0[0],p0[1],p0[0]+dx,p0[1]+dz,0.107,true,ALLEY_PAV_T);
+    for(const sg of[-1,1]){
+      const q0=W(c0+sg*AL_FACE,u0), q1=W(c1+sg*AL_FACE,u1);
+      gFlatRect(B,ALLEY_KERB,q0[0],q0[1],q1[0],q1[1],0.109);
     }
   }
   // гирлянды поперёк переулка
@@ -4139,20 +4135,24 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   // Пешеходные переходы (зебры) — по линиям тротуаров через дорожные полосы, у перекрёстков:
   // именно здесь авторежим и пешеходы пересекают дороги (линии x/z=44k±11.5).
   // Каждую полосу обслуживает одна ячейка (N и E), соседние достраивают S и W — без дублей.
-  // v107: зебра не нужна на оси, в которую упирается устье переулка (брусчатка уже
-  // доходит до кромки — переход "перед брусчаткой" бессмыслен). Плюс исходный guard
-  // (отрезок дороги застроен). Прямоугольник: зебра пересекает x-дорогу на z=oz+22 —
-  // пропускаем, если z-переулок в этом углу закрыт (устье на этой линии).
-  if(!pedZp&&!roadClosed('x',iz,ix)&&!roadClosed('z',ix,iz)){
+  // v114: зебра не нужна на оси, в которую упирается устье переулка. alTouchZ/alTouchX
+  // проверяют застроенную СЕРИЮ у торца (откуда открывается устье), а не центр перекрёстка —
+  // раньше guard roadClosed('z',ix,iz) смотрел полосу в центре перекрёстка и устье kind=1
+  // (живая улица) не закрывал: зебра оставалась «перед брусчаткой».
+  if(!pedZp&&!roadClosed('x',iz,ix)&&!alTouchZ(iz,ix)){
     gTex(B,GT_ZEB,ox-11.5,0.095,oz+22,3,16,0,1,1);
     gTex(B,GT_ZEB,ox+11.5,0.095,oz+22,3,16,0,1,1);
   }
-  if(!pedXp&&!roadClosed('z',ix,iz)&&!roadClosed('x',iz,ix)){
+  if(!pedXp&&!roadClosed('z',ix,iz)&&!alTouchX(ix,iz)){
     gTex(B,GT_ZEB,ox+22,0.095,oz-11.5,3,16,Math.PI/2,1,1);
     gTex(B,GT_ZEB,ox+22,0.095,oz+11.5,3,16,Math.PI/2,1,1);
   }
   for(const [lx,lz] of[[-13.5,-13.5],[13.5,-13.5],[-13.5,13.5],[13.5,13.5]])
-    withGround(ox+lx,oz+lz,()=>lampPost(B,ox+lx,oz+lz,rng));
+    // v114: фонарь не ставить на угол, занятый угловым ДОМОМ переулка (buildAlleyJunction
+    // уже ставит дом в этот же угол — фонарь впечатывался в стену). Перекрёсток занят
+    // переулком ⇒ углы отданы домам, фонарь там не нужен.
+    if(!juncFilled(Math.round((ox+lx-22)/CELL),Math.round((oz+lz-22)/CELL)))
+      withGround(ox+lx,oz+lz,()=>lampPost(B,ox+lx,oz+lz,rng));
   // v48: симметричные гирлянды. Кольцо из 4 сторон вокруг ОДНОГО перекрёстка на ячейку
   // (СВ-угол; каждое пересечение принадлежит ровно одной ячейке — дублей нет): у каждого
   // перекрёстка ровно по одной гирлянде на каждую из 4 сторон (раньше 2 с одной, 0 с противоположной).
