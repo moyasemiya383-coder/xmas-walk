@@ -350,7 +350,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v121';
+const GAME_VERSION='v122';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -4063,7 +4063,9 @@ function buildAlleyJunction(B,cx,cz,rng){
 function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   GFOLLOW=1; // v70: длинные гирлянды между объектами идут по рельефу
   buildTerrainMesh(B,ox,oz); // земля квартала — сетка по горам (под дорогами и тротуарами)
-  for(let i=0;i<5;i++)
+  // v122: белые светлые заплатки — только на незастроенных чанках (парк/площадь).
+  // На city/res они ложились поверх брусчатки двора/переулка = «брусчатка чередуется с белыми пятнами».
+  if(type!=='city'&&type!=='res')for(let i=0;i<5;i++)
     gFlat(B,0xe6edfa,ox+rand2(rng,-8,8),0.03,oz+rand2(rng,-8,8),rand2(rng,1,4),rand2(rng,1,4));
   const swV=GT_SW0+Math.floor(rng()*3); // вариант тротуарной плитки
   gTex(B,swV,ox,0.19,oz-SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
@@ -4077,12 +4079,16 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   gFlat(B,curbCol,ox+CURB_MID,0.19,oz,CURB_W,CORE+2*SW_W);
   for(const sx of[-1,1])for(const sz of[-1,1])
     gFlat(B,curbCol,ox+sx*CURB_MID,0.19,oz+sz*CURB_MID,CURB_W,CURB_W);
-  gFlat(B,0xe8eef9,ox,0.192,oz-CURB_MID,CORE+2*SW_W,0.4);
-  gFlat(B,0xe8eef9,ox,0.192,oz+CURB_MID,CORE+2*SW_W,0.4);
-  gFlat(B,0xe8eef9,ox-CURB_MID,0.192,oz,CURB_W,CORE+2*SW_W);
-  gFlat(B,0xe8eef9,ox+CURB_MID,0.192,oz,CURB_W,CORE+2*SW_W);
-  for(const sx of[-1,1])for(const sz of[-1,1])
-    gFlat(B,0xe8eef9,ox+sx*CURB_MID,0.192,oz+sz*CURB_MID,0.4,0.4);
+  // v122: белая окантовка вокруг бордюра — только на незастроенных чанках (площадное покрытие).
+  // На city/res она рисовалась поверх брусчатки двора/переулка = белые пятна на мостовой.
+  if(type!=='city'&&type!=='res'){
+    gFlat(B,0xe8eef9,ox,0.192,oz-CURB_MID,CORE+2*SW_W,0.4);
+    gFlat(B,0xe8eef9,ox,0.192,oz+CURB_MID,CORE+2*SW_W,0.4);
+    gFlat(B,0xe8eef9,ox-CURB_MID,0.192,oz,CURB_W,CORE+2*SW_W);
+    gFlat(B,0xe8eef9,ox+CURB_MID,0.192,oz,CURB_W,CORE+2*SW_W);
+    for(const sx of[-1,1])for(const sz of[-1,1])
+      gFlat(B,0xe8eef9,ox+sx*CURB_MID,0.192,oz+sz*CURB_MID,0.4,0.4);
+  }
   // v113: флаги пешеходных улиц — по тем же линиям и семействам, что и roadClosed.
   // Раньше E/W-полосы смотрели в isPedX, а roadClosed('x') — в isPedX(другая линия):
   // из-за рассинхрона улица считалась «застроенной» и «пешеходной» одновременно,
@@ -4105,10 +4111,10 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     if(cls&&stripGradeOk(axc,kkc,sgc)){
       buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
     } else if(cls){
-      // v100: застроить нельзя (крутой уклон) — оставляем проезжую часть, но без
-      // пешеходного перехода (устья переулка нет — переход через крутой склон опасен)
-      if(horiz) gTex(B,GT_ROADA,rx,0.06,rz,8,28,dx>0?0:Math.PI,1,1);
-      else gTex(B,GT_ROADB,rx,0.06,rz,8,28,dz>0?-Math.PI/2:Math.PI/2,1,1);
+      // v122: закрытая полоса = ряд домов с переулком, НЕ проезжая часть — на любом
+      // уклоне мостится брусчаткой (v100 клал сюда асфальт = «дорога вместо брусчатки»).
+      // buildStrip на рельефе ставит дома; покрытие полосы — единая мостовая 8×28.
+      gTexRect(B,GT_PAVC,rx-4,rz-14,rx+4,rz+14,0.107,true,ALLEY_PAV_T);
     } else if(ped){
       gFlat(B,0x82849a,rx,0.10,rz,horiz?8:28,horiz?28:8);
       for(const p2 of(horiz?[[0,-7],[0,7]]:[[-7,0],[7,0]])){
