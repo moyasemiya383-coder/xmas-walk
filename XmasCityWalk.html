@@ -340,7 +340,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v126';
+const GAME_VERSION='v124';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -440,6 +440,9 @@ const GLOW_VERT=`
 attribute float size; attribute vec3 pcolor;
 varying vec3 vColor; varying float vFog; varying float vFade;
 uniform float uFogDensity; uniform float uFogK; uniform float uGlowK; uniform float uOuter; uniform float uFarFade;
+// v114: звёзды гаснут и мельчают вокруг луны. uSkyK=0 у всех обычных огней —
+// на них этот блок не действует; включается только у звёздного неба.
+uniform float uSkyK; uniform vec3 uMoonDir;
 void main(){
   vColor=pcolor;
   vec4 mv=modelViewMatrix*vec4(position,1.0);
@@ -452,6 +455,11 @@ void main(){
   gl_PointSize=min(size*(210.0/max(1.0,d))*uGlowK,46.0*uGlowK);
   // v76: огни гаснут вместе с геометрией — за линией видимости от них не остаётся пятен в тумане
   vFade=1.0-uFarFade*0.92*smoothstep(uOuter*0.55,uOuter,d);
+  if(uSkyK>0.5){
+    float sd=dot(normalize(position),uMoonDir);
+    float sf=1.0-smoothstep(0.80,0.965,sd);
+    gl_PointSize*=sf; vFade*=sf;
+  }
   gl_Position=projectionMatrix*mv;
 }`;
 const GLOW_FRAG=`
@@ -475,7 +483,8 @@ function makeGlowMat(fogK,opacity,fogA,farFade){
       uFogColor:{value:new THREE.Color(FOG_COLOR)},
       uFogK:{value:fogK}, uOpacity:{value:opacity}, uGlowK:{value:glowKVal()}, uGlowFade:{value:1.0},
       uFogA:{value:fogA===undefined?0.8:fogA},
-      uOuter:{value:_dp.far-24}, uFarFade:{value:farFade?1.0:0.0}
+      uOuter:{value:_dp.far-24}, uFarFade:{value:farFade?1.0:0.0},
+      uSkyK:{value:0.0}, uMoonDir:{value:new THREE.Vector3(-0.74,0.56,0.37)}
     }
   });
   if(farFade)GLOW_FADE_MATS.push(m);
@@ -724,39 +733,141 @@ const CURB_MID=HC+SW_W+CURB_W/2;        // 13.5 — бордюрная поло�
 let R=3;                                // радиус чанков (меняется настройкой дальности)
 const SNOW_TOP=0xdfe8f8, ASPH=0x454b58, ASPH2=0x3c4250;
 
-// ── Типы ячеек (детерминированные, мир бесконечен во все стороны) ──
+// ── Типы ячеек ──
 // v62: тестовый режим «?show=theater,circus» — весь мир из grand-регионов, здания только
 // перечисленных типов (или все 10, если ?show=all). Обычная игра — без параметра.
 const SHOW_IDS=(()=>{try{const m=(typeof location!=='undefined'&&location.search||'').match(/[?&]show=([^&]+)/);return m?m[1].split(',').map(s=>s.trim()).filter(Boolean):[];}catch(e){return[];}})();
-function regionType(rx,rz){
-  if(SHOW_IDS.length) return 'grand';
-  const r=rng2(rx,rz,777)();
-  if(r<0.10) return 'grand';
-  if(r<0.22) return 'bigpark';
-  return null;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// v114: РАЙОНЫ ВМЕСТО СЛУЧАЙНЫХ ЯЧЕЕК
+// ---------------------------------------------------------------------------
+// Раньше тип квартала бросался игральной костью на каждой ячейке: частный дом
+// мог стоять вплотную к базару, высотки рассыпались по одной, дороги были
+// одинаковые. Город получался «обоями» — одинаковый рисунок во все стороны.
+//
+// Теперь застройку задаёт РАЙОН 4×4 квартала (176 м). Внутри района тип один
+// (кроме «карманов» — сквера, базара, малой площади), поэтому кварталы читаются
+// как настоящий район, а не как случайная мозаика. Сами районы группируются
+// полем в две октавы: соседние районы обычно одного пояса, поэтому получаются
+// целые массивы частного сектора, полосы высотных дворов и лесные клинья.
+//
+// Пояса от центра мира:
+//   центр (до ~2 районов)  — старый город: плотные дома с витринами, площади;
+//   ближнее кольцо          — 2–5 этажные кварталы со дворами, базары, скверы;
+//   дальше                  — высотные дворы, частный сектор, лесные массивы.
+// ═══════════════════════════════════════════════════════════════════════════
+const DIST=4;                 // кварталов в районе по стороне (4×44 = 176 м)
+const DIST_HALF=DIST/2;
+const distCache=new Map();
+const cellCache=new Map();
+
+// Поле выбора пояса: две октавы, чтобы массивы были крупными, но с изгибами.
+function distField(dx,dz,s){
+  return 0.65*hashN1(dx*0.38+11.3,dz*0.38+5.9,s)
+       + 0.35*hashN1(dx*1.15+3.7,dz*1.15+9.1,s+7);
+}
+// Вид района — детерминированный и кэшированный.
+function distKind(dx,dz){
+  const key=(dx+40000)*131072+(dz+40000);
+  let v=distCache.get(key);
+  if(v!==undefined)return v;
+  let kind;
+  if(SHOW_IDS.length){
+    kind='grand';
+  }else{
+    const cx=(dx+0.5)*DIST, cz=(dz+0.5)*DIST;
+    const core=Math.hypot(cx,cz);            // в кварталах от центра мира
+    const c=distField(dx,dz,3101);           // где какой пояс
+    const n=distField(dx,dz,3107);           // редкие вкрапления
+    const r=hash2i(dx,dz,3102)/4294967295;
+    if(core<=2.4){
+      // стартовое кольцо: плотный старый город и городские площади
+      kind=r<0.20?'plaza':'old';
+    }else if(core<=4.6){
+      kind=r<0.10?'grand':r<0.24?'plaza':'old';
+    }else if(c<0.22){
+      kind='forest';
+    }else if(c<0.40){
+      kind='private';
+    }else if(c<0.55){
+      kind='midrise';
+    }else if(c<0.68){
+      kind='old';
+    }else if(c<0.85){
+      kind='tower';
+    }else{
+      kind='plaza';
+    }
+    // культурный квартал: редкий, но обязательно встречается среди плотной застройки
+    if(n>0.955&&(kind==='old'||kind==='midrise'))kind='grand';
+    // базарный квартал — тоже вкрапление, а не отдельный пояс
+    else if(n<0.045&&kind==='midrise')kind='bazaar';
+  }
+  if(distCache.size>60000)distCache.clear();
+  distCache.set(key,kind);
+  return kind;
+}
+
+// Тип конкретного квартала: вид района + устойчивые «карманы» внутри него.
+function distCellType(dx,dz,ix,iz){
+  const kind=distKind(dx,dz);
+  const h=hash2i(ix,iz,3201)/4294967295;
+  switch(kind){
+    case 'private':
+      return h<0.90?'res':'park';                  // частный сектор, пустыри и скверик
+    case 'midrise':
+      return h<0.84?'apart':h<0.93?'park':'bazaar'; // 2–5 этажей, дворы, сквер, базарчик
+    case 'tower':
+      return h<0.82?'tower':h<0.93?'park':'apart';
+    case 'old':
+      return h<0.78?'city':h<0.87?'plaza':h<0.95?'park':'bazaar';
+    case 'forest':
+      return h<0.86?'bigpark':'park';
+    case 'plaza':
+      return h<0.62?'plaza':'grand';
+    case 'grand':
+      return 'grand';
+    case 'bazaar':
+      return h<0.55?'bazaar':'apart';
+  }
+  return 'city';
 }
 function cellType(ix,iz){
-  const t=regionType(Math.floor(ix/2),Math.floor(iz/2));
-  if(t) return t;
-  const r=rng2(ix,iz,555)();
-  if(r<0.38) return 'city';
-  if(r<0.58) return 'res';
-  if(r<0.73) return 'park';
-  if(r<0.84) return 'bazaar';
-  return 'plaza';
+  const key=(ix+40000)*131072+(iz+40000);
+  let v=cellCache.get(key);
+  if(v!==undefined)return v;
+  const dx=Math.floor(ix/DIST), dz=Math.floor(iz/DIST);
+  v=distCellType(dx,dz,ix,iz);
+  if(cellCache.size>200000)cellCache.clear();
+  cellCache.set(key,v);
+  return v;
 }
-// Пешеходные улицы: внутренние дороги гранд-площадей + случайные перекрытые
+// Совместимость: старый код спрашивает «регион» (площадь с монументом / большой парк)
+// в координатах по 2 квартала. Переводим в район.
+function regionType(rx,rz){
+  const kind=distKind(Math.floor(rx*2/DIST),Math.floor(rz*2/DIST));
+  if(SHOW_IDS.length)return 'grand';
+  if(kind==='grand'||kind==='plaza')return 'grand';
+  if(kind==='forest')return 'bigpark';
+  return null;
+}
+// Пешеходные улицы: внутри культурных кварталов и площадей дорог для машин нет вовсе;
+// в старом городе часть улиц — пешеходные; на окраинах их почти нет.
 function isPedX(k,zs){
-  if(k%2===0 && regionType(k/2,Math.floor(zs/2))==='grand') return true;
-  return hash2i(k,zs,4242)%97<9;
+  const kind=distKind(Math.floor(zs/DIST),Math.floor(k/DIST));
+  if(kind==='grand'||kind==='plaza'||kind==='bazaar')return true;
+  const jitterDensity=kind==='old'?22:kind==='midrise'?10:4;
+  return hash2i(k,zs,4242)%97<jitterDensity;
 }
 function isPedZ(k,xs){
-  if(k%2===0 && regionType(Math.floor(xs/2),k/2)==='grand') return true;
-  return hash2i(k,xs,4343)%97<9;
+  const kind=distKind(Math.floor(xs/DIST),Math.floor(k/DIST));
+  if(kind==='grand'||kind==='plaza'||kind==='bazaar')return true;
+  const jitterDensity=kind==='old'?22:kind==='midrise'?10:4;
+  return hash2i(k,xs,4343)%97<jitterDensity;
 }
 
 // ═══════════════════ BUILDER CONTEXT ═══════════════════
-function newB(){return {solid:[],emi:[],pool:[],fac:{},wtex:{},gtex:{},pp:[],pc:[],ps:[],bk:[],bkc:[],bks:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[],foot:[],awn:[],lamps:[]};}
+function newB(){return {solid:[],emi:[],pool:[],fac:{},fac1:{},wtex:{},gtex:{},pp:[],pc:[],ps:[],bk:[],bkc:[],bks:[],meshes:[],anchors:[],aabbs:[],spots:[],trees:[],foot:[],awn:[],lamps:[]};}
 // ёлки не должны перекрывать фонари: trees=[x,z,r] (радиус кроны), anchors=[x,y,z] (фонари y<5)
 function treeBlockedByLamps(B,x,z,rad){
   const rr=rad+0.9;
@@ -931,20 +1042,28 @@ function snowman(B,x,z,rng){
   aabb(B,x,z,0.5,0.5);
 }
 function monument(B,x,z,rng){
-  push(B.solid,BOX,0x8a8a96,x,0.4,z,0,3.4,0.8,3.4);
-  push(B.solid,BOX,0x7a7a88,x,1.1,z,0,2.6,0.7,2.6);
-  push(B.solid,BOX,0x6a6a7a,x,1.6,z,0,2.0,0.35,2.0);
-  const fig=0x3a4a5e;
-  push(B.solid,CYL6,fig,x,2.6,z,0,0.35,1.6,0.35);
-  push(B.solid,SPH,fig,x,3.6,z,0,0.28,0.28,0.28);
-  push(B.solid,CYL6,fig,x+0.3,3.9,z,0.5,0.12,1.0,0.12);
-  push(B.solid,SPH,0xffe9b0,x+0.62,4.4,z,0,0.16,0.16,0.16);
-  pt(B,x+0.62,4.4,z,0xffe9b0,1.6);
-  // венок на постаменте — вровень с верхней кромкой (раньше концы висели в воздухе за постаментом)
-  garland(B,x-1.0,1.8,z-0.2,x+1.0,1.8,z-0.2,0.12,0.4,rng,FEST);
-  aabb(B,x,z,1.8,1.8);
-  anchor(B,x,3.2,z);
-  regSpot(B,x,z,'monument',1.8,1.8);
+  // v116: памятник переделан — трёхступенчатый гранитный стилобат, высокая стела
+  // с карнизом и бронзовая фигура с поднятой рукой. Источников света на нём нет.
+  const gr=0x8e8f9c, gr2=0x7c7d8a, br=0x4a5a6e, br2=0x5b6c80;
+  push(B.solid,BOX,gr,x,0.30,z,0,4.6,0.60,4.6);
+  push(B.solid,BOX,gr2,x,0.72,z,0,3.6,0.28,3.6);
+  push(B.solid,BOX,0xb0b0ba,x,0.94,z,0,2.9,0.18,2.9);
+  // стела
+  push(B.solid,BOX,gr2,x,2.25,z,0,1.30,2.6,1.30);
+  push(B.solid,BOX,0xb0b0ba,x,3.62,z,0,1.62,0.24,1.62);
+  push(B.solid,BOX,0x9a9aa6,x,3.86,z,0,1.10,0.24,1.10);
+  // бронзовая фигура
+  push(B.solid,CYL6,br,x,4.45,z,0,0.34,1.0,0.34);
+  push(B.solid,SPH,br2,x,5.12,z,0,0.34,0.40,0.30);
+  push(B.solid,SPH,br,x,5.55,z-0.02,0,0.20,0.22,0.20);
+  push(B.solid,CYL6,br2,x+0.30,5.75,z,0,0.10,1.15,0.10);
+  push(B.solid,SPH,0xc9b98a,x+0.30,6.36,z,0,0.13,0.13,0.13);   // рождественская звезда в руке
+  push(B.solid,CYL6,br2,x-0.28,5.02,z,0.35,0.09,0.95,0.09);
+  // венки у подножия и гирлянда по стилобату
+  for(const s of[-1,1]) wreathAt(B,x+s*1.85,1.25,z+1.55,1,rng);
+  garland(B,x-1.9,1.12,z+2.30,x+1.9,1.12,z+2.30,0.10,0.42,rng,FEST);
+  aabb(B,x,z,2.35,2.35);
+  regSpot(B,x,z+3.4,'monument',1.0,1.0);
 }
 function gazebo(B,x,z,rng){
   push(B.solid,CYL6,0x8a8a96,x,0.25,z,0,3.2,0.5,3.2);
@@ -953,12 +1072,11 @@ function gazebo(B,x,z,rng){
     push(B.solid,CYL5,0x5a4a3a,x+Math.cos(a)*2.6,1.9,z+Math.sin(a)*2.6,0,0.12,2.8,0.12);
   }
   push(B.solid,CONE6,0x8a3a3a,x,4.2,z,Math.PI/6,3.6,1.6,3.6);
-  push(B.solid,CONE6,SNOW_TOP,x,4.7,z,Math.PI/6,3.0,0.5,3.0);
+  // v116: снег с купола беседки снят, лампы внутри убраны — осталась только гирлянда по карнизу
   for(let i=0;i<6;i++){
-    const a=i/6*TAU;
-    pt(B,x+Math.cos(a)*2.6,3.1,z+Math.sin(a)*2.6,pick(FEST,rng),0.3);
+    const a0=i/6*TAU, a1=(i+1)/6*TAU;
+    garland(B,x+Math.cos(a0)*2.7,3.35,z+Math.sin(a0)*2.7,x+Math.cos(a1)*2.7,3.35,z+Math.sin(a1)*2.7,0.12,0.45,rng,FEST);
   }
-  pt(B,x,5.3,z,0xffe08a,2.0);
   aabb(B,x,z,3.2,3.2);
   anchor(B,x,3.5,z);
   regSpot(B,x,z,'gazebo',3.2,3.2);
@@ -977,17 +1095,17 @@ function tent(B,x,z,rng,scale,open){
     aabb(B,px,pz,0.26,0.26);   // v66: ножки палатки (стояли за пределами общего aabb)
   }
   push(B.solid,CONE4,awn,x,ph+0.65*s,z,ra,2.6*s,1.3*s,2.6*s);
-  push(B.solid,CONE4,SNOW_TOP,x,ph+0.93*s,z,ra,1.55*s,0.75*s,1.55*s);
+  // v116: снега на шатре нет
   // открытая палатка: прилавки под навесом
   push(B.solid,BOX,0x7a5a3a,x,0.5,z,0,2.6*s,1.0,1.1*s);
-  push(B.solid,BOX,SNOW_TOP,x,1.04,z,0,2.6*s,0.07,1.1*s);
   for(let i=0;i<4;i++){
     const g=pick([0xd4c04a,0xc46a4a,0x4ac4a0,0xd46a9a,0x8ac44a],rng);
     push(B.solid,BOX,g,x-0.9+i*0.6,1.25,z,0,0.4,0.4,0.5);
   }
   garland(B,P[0][0],ph-0.2,P[0][1],P[1][0],ph-0.2,P[1][1],0.1,0.5,rng,FEST);
   garland(B,P[2][0],ph-0.2,P[2][1],P[3][0],ph-0.2,P[3][1],0.1,0.5,rng,FEST);
-  pt(B,x,ph+1.5,z,WARM2,1.6);
+  garland(B,P[1][0],ph-0.2,P[1][1],P[2][0],ph-0.2,P[2][1],0.1,0.5,rng,FEST);
+  garland(B,P[3][0],ph-0.2,P[3][1],P[0][0],ph-0.2,P[0][1],0.1,0.5,rng,FEST);
   aabb(B,x,z,2.0*s,2.0*s);
   anchor(B,x,2.6,z);
   regSpot(B,x,z,'tent',2.0*s,2.0*s);
@@ -1001,11 +1119,7 @@ function candyCane(B,x,z,rng){
   push(B.solid,CYL5,0xd43a3a,x+0.44,1.68,z,0,0.096,0.24,0.096);
   aabb(B,x,z,0.15,0.15);
 }
-function binBox(B,x,z){
-  push(B.solid,BOX,0x2e4a38,x,0.5,z,0,0.7,1.0,0.7);
-  push(B.solid,BOX,SNOW_TOP,x,1.04,z,0,0.62,0.05,0.62); // v49: был копланарен крышке (мигание)
-  aabb(B,x,z,0.4,0.4);
-}
+// v116: урны убраны из города полностью
 // v94: half — половина просвета между столбами (раньше было жёстко 2.2 м при просвете 3.7 м,
 // столбы уходили в стены соседних домов). Перекладина и гирлянда подгоняются под просвет.
 function archway(B,x,z,ry,rng,half){
@@ -1022,15 +1136,7 @@ function archway(B,x,z,ry,rng,half){
   aabb(B,x-Math.cos(ry)*H,z+Math.sin(ry)*H,0.4,0.4);
   aabb(B,x+Math.cos(ry)*H,z-Math.sin(ry)*H,0.4,0.4);
 }
-function parkedCar(B,x,z,ry,rng){
-  const col=pick(CAR_COLORS,rng);
-  push(B.solid,BOX,col,x,0.65,z,ry,2.0,0.7,4.2);
-  push(B.solid,BOX,col,x+Math.sin(ry)*0.4,1.3,z+Math.cos(ry)*0.4,ry,1.8,0.6,2.2);
-  push(B.solid,BOX,SNOW_TOP,x+Math.sin(ry)*0.4,1.63,z+Math.cos(ry)*0.4,ry,1.7,0.08,2.1);
-  for(const s1 of[-1,1])for(const s2 of[-1,1])
-    push(B.solid,CYL6,0x1a1a20,x+Math.cos(ry)*s1*1.0,0.35,z+Math.sin(ry)*s1*1.0,ry+Math.PI/2,0.35,0.24,0.35);
-  aabb(B,x,z,1.3,2.3);
-}
+// v116: функция припаркованной машины удалена
 
 // ═══════════════════ v69: РЕЛЬЕФ, КАТКИ, ГОРКИ, ПЕРЕУЛКИ, ДЕТАЛИ МОНУМЕНТОВ ═══════════════════
 // Детерминированный шум 0..1 по целочисленной решётке
@@ -1174,6 +1280,10 @@ function gNorm(x,z,out){
   return Math.hypot(dx,dz);
 }
 function pushTriW(B,ax,ay,az,bx,by,bz,cx,cy,cz,cA,cB,cC){
+  // v116: раньше сюда передавали hex-числа, а функция читала cA[0] — получался NaN-цвет,
+  // треугольники (дно и стенки жёлоба горки) не рисовались вовсе. Теперь принимаем оба вида.
+  const arr=c=>typeof c==='number'?[COLC(c).r,COLC(c).g,COLC(c).b]:c;
+  const cAa=arr(cA),cBa=arr(cB),cCa=arr(cC);
   const ux=bx-ax,uy=by-ay,uz=bz-az,vx=cx-ax,vy=cy-ay,vz=cz-az;
   let nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
   const l=Math.hypot(nx,ny,nz)||1;nx/=l;ny/=l;nz/=l;
@@ -1181,7 +1291,7 @@ function pushTriW(B,ax,ay,az,bx,by,bz,cx,cy,cz,cA,cB,cC){
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.BufferAttribute(new Float32Array([ax,ay,az,bx,by,bz,cx,cy,cz]),3));
   g.setAttribute('normal',new THREE.BufferAttribute(new Float32Array([nx,ny,nz,nx,ny,nz,nx,ny,nz]),3));
-  g.setAttribute('color',new THREE.BufferAttribute(new Float32Array([cA[0],cA[1],cA[2],cB[0],cB[1],cB[2],cC[0],cC[1],cC[2]]),3));
+  g.setAttribute('color',new THREE.BufferAttribute(new Float32Array([cAa[0],cAa[1],cAa[2],cBa[0],cBa[1],cBa[2],cCa[0],cCa[1],cCa[2]]),3));
   B.solid.push(g);
 }
 // Земля квартала: сетка по рельефу с цветом поверхности (снег/трава/камень).
@@ -1288,9 +1398,30 @@ function gTex(B,id,x,y,z,sx,sz,ry,ur,vr,wuv,tile){
   B.gtex[id].push(g);
 }
 
+// ═══════════ v123: КАТКИ — реестр и «лёд» ═══════════
+// Каток целиком стоит в своём квартале, поэтому его запись однозначно определяется
+// кварталом. Реестр наполняется при постройке чанка и чистится вместе с ним; по нему
+// пешеходы и игрок узнают, что стоят на льду (там движение с инерцией).
+const RINKS=new Map();
+function rinkReg(x,z,w,d){
+  if(farMode)return;                 // дальний слой реестр не трогает
+  const key=Math.round(x/CELL)+','+Math.round(z/CELL);
+  const old=RINKS.get(key);
+  if(old&&old.x===x&&old.z===z&&old.hw===w/2&&old.hd===d/2)return;
+  RINKS.set(key,{key:key,x:x,z:z,hw:w/2,hd:d/2});
+}
+function rinkDrop(key){RINKS.delete(key);}
+function rinkAt(x,z){
+  const r=RINKS.get(Math.round(x/CELL)+','+Math.round(z/CELL));
+  if(!r)return null;
+  return (Math.abs(x-r.x)<r.hw-0.28&&Math.abs(z-r.z)<r.hd-0.28)?r:null;
+}
+function rinkInside(rk,x,z){return Math.abs(x-rk.x)<rk.hw&&Math.abs(z-rk.z)<rk.hd;}
+
 // ── КАТОК ──
 function iceRink(B,x,z,w,d,rng){
   const hw=w/2,hd=d/2,iy=0.19;
+  rinkReg(x,z,w,d);   // v123: каток известен навигации — пешеходы и игрок катаются по льду
   push(B.solid,BOX,0x8ecfe8,x,0.165,z,0,w,0.06,d);
   { // v70: лёд остаётся ровным — под ним платформа до нижней точки рельефа
     let lo=1e9;
@@ -1324,9 +1455,11 @@ function iceRink(B,x,z,w,d,rng){
     pt(B,px,iy+bh+0.62,pz,WARM,1.9); pt(B,px,iy+bh+0.62,pz,WARM2,0.9);
   };
   const nx1=Math.max(2,Math.round(w/5.0)),nz1=Math.max(2,Math.round(d/5.0));
+  // v123: столбик с лампой, попадавший ровно на проём ворот (px === x на переднем борту),
+  // висел прямо над входом — его больше не ставим.
   for(let k=0;k<=nx1;k++){
     const px=x-hw+(k/nx1)*w;
-    post(px,z+hd-bt*0.5);
+    if(Math.abs(px-x)>=1.85)post(px,z+hd-bt*0.5);
     if(k>0&&k<nx1)post(px,z-hd+bt*0.5);
   }
   for(let k=1;k<nz1;k++){
@@ -1339,25 +1472,29 @@ function iceRink(B,x,z,w,d,rng){
   garland(B,x-hw,gy,z-hd,x+hw,gy,z-hd,0.18,0.9,rng,FEST);
   garland(B,x-hw,gy,z-hd,x-hw,gy,z+hd,0.18,0.9,rng,FEST);
   garland(B,x+hw,gy,z-hd,x+hw,gy,z+hd,0.18,0.9,rng,FEST);
-  // прожекторы по углам
-  for(const s1 of[-1,1])for(const s2 of[-1,1]){
-    const px=x+s1*(hw+1.5),pz=z+s2*(hd+1.5);
-    push(B.solid,CYL5,0x5a5a66,px,2.4,pz,0,0.10,4.8,0.10);
-    pushNC(B.emi,BOX,0xfff0cc,px,4.78,pz,0,0.55,0.34,0.55);
-    pt(B,px,4.78,pz,0xfff0cc,1.5); pt(B,px,4.78,pz,0xe8f2ff,2.6); // v75: прожектор катка — без гигантских пятен
-    aabb(B,px,pz,0.3,0.3);
-  }
+  // v116: прожекторов по углам больше нет — каток освещают только уличные фонари
   // сугробы по краям и лавочки у выхода
   for(let k=0;k<5;k++){
     const pz=z-hd+1.2+k*(d-2.4)/4;
-    push(B.solid,SPH,SNOW_TOP,x-hw-0.86,0.34,pz,0,0.55,0.42,0.55);
-    push(B.solid,SPH,SNOW_TOP,x+hw+0.86,0.34,pz,0,0.55,0.42,0.55);
-    aabb(B,x-hw-0.86,pz,0.5,0.4); aabb(B,x+hw+0.86,pz,0.5,0.4); // v73: сугробы у катка — препятствие
+    // v122: сугробы перенесены ВНУТРЬ борта. Снаружи они вылезали на тротуар (11.5 м от центра
+    // квартала — полоса, по которой идут пешеходы и авторежим) и там же оказывались доски катка.
+    push(B.solid,SPH,SNOW_TOP,x-hw+0.66,0.34,pz,0,0.55,0.42,0.55);
+    push(B.solid,SPH,SNOW_TOP,x+hw-0.66,0.34,pz,0,0.55,0.42,0.55);
+    aabb(B,x-hw+0.62,pz,0.5,0.4); aabb(B,x+hw-0.62,pz,0.5,0.4); // v73: сугробы у катка — препятствие
   }
-  for(let k=0;k<3;k++)bench(B,x-3+k*3,z+hd+2.5,Math.PI,rng);
-  poolLight(B,x,z,Math.max(hw,hd)*1.15,0x2f4b63);
+  // v122: лавочки больше не стоят ПЕРЕД воротами (раньше одна из трёх приходилась ровно на
+  // проём x ±1.4 и запирала вход на лёд) — сдвинуты по сторонам, ближе к бордюру.
+  for(const bx of[-6.4,-3.6,3.6,6.4])bench(B,x+bx,z+hd+2.6,Math.PI,rng);
   anchor(B,x,4.7,z-hd); anchor(B,x,4.7,z+hd);
-  regSpot(B,x,z,'rink',hw,hd);
+  // v116: каток — цель пешеходов: несколько точек на льду, чтобы туда шли и взрослые, и дети
+  regSpot(B,x-hw*0.45,z,'rink',1.0,1.0);
+  regSpot(B,x+hw*0.45,z-hd*0.30,'rink',1.0,1.0);
+  regSpot(B,x,z+hd*0.45,'rink',1.0,1.0);
+  // v123: ещё три точки — к катку идёт больше желающих, но на лёд пускаем не больше
+  // RINK_MAX (см. pickGoalSpot/pedSkate)
+  regSpot(B,x-hw*0.40,z-hd*0.35,'rink',1.0,1.0);
+  regSpot(B,x+hw*0.35,z+hd*0.30,'rink',1.0,1.0);
+  regSpot(B,x,z-hd*0.40,'rink',1.0,1.0);
   pt(B,x,iy+bh+0.4,z-hd,FEST[0],0.6);
 }
 
@@ -1366,6 +1503,13 @@ function pushQuadW(B,pa,pb,pc,pd,col){
   pushTriW(B,pa[0],pa[1],pa[2],pb[0],pb[1],pb[2],pc[0],pc[1],pc[2],col,col,col);
   pushTriW(B,pa[0],pa[1],pa[2],pc[0],pc[1],pc[2],pd[0],pd[1],pd[2],col,col,col);
 }
+// v116: горизонтальные плоскости — обратная намотка. У ската горки дно жёлоба
+// строилось «лицом вниз» и отсекалось как backface: видно было только две снежные
+// стенки, а самого ската не было.
+function pushQuadWUp(B,pa,pb,pc,pd,col){
+  pushTriW(B,pa[0],pa[1],pa[2],pd[0],pd[1],pd[2],pc[0],pc[1],pc[2],col,col,col);
+  pushTriW(B,pa[0],pa[1],pa[2],pc[0],pc[1],pc[2],pb[0],pb[1],pb[2],col,col,col);
+}
 function slideHill(B,x,z,ang,rng){
   const ca=Math.cos(ang||0),sa=Math.sin(ang||0);
   const W=(lx,ly,lz)=>[x+lx*ca-lz*sa,ly,z+lx*sa+lz*ca];
@@ -1373,18 +1517,19 @@ function slideHill(B,x,z,ang,rng){
     const mx=(lx0+lx1)/2,mz=(lz0+lz1)/2;
     push(B.solid,BOX,col,x+mx*ca-mz*sa,(ly0+ly1)/2,z+mx*sa+mz*ca,ang||0,lx1-lx0,ly1-ly0,lz1-lz0);
   };
-  const yTop=3.25,zTop=-0.6,zBot=5.3,yBot=0.42;
+  const yTop=4.55,zTop=-0.9,zBot=7.4,yBot=0.50;   // v116: скат выше и вдвое длиннее
+  const zRun=zBot+4.4;                            // выкат — ровный лёд за скатом
   { // v70: основание горки — до нижней точки рельефа
     let lo=1e9;
     for(const q of[[-1,-1],[1,-1],[1,1],[-1,1]]) lo=Math.min(lo,terrainH(x+q[0]*3.6,z+q[1]*5.0));
     const dep=Math.max(0.4,GY-lo+0.5);
-    push(B.solid,BOX,0x8f93a2,x,0.15-dep/2,z,ang||0,6.6,dep+0.1,9.4);
+    push(B.solid,BOX,0x8f93a2,x,0.15-dep/2,z,ang||0,6.6,dep+0.1,14.0);
   }
   const yAt=t=>yTop+(yBot-yTop)*(t*t*0.3+t*0.7);
   const ice=0xa9d9ef,ice2=0xd2eefb,snow=SNOW_TOP,walk=0x8f93a2;
   // насыпь и верхняя площадка
-  box(-3.1,0,-3.5,3.1,0.3,5.6,walk);
-  box(-3.1,0.3,-3.5,3.1,0.42,5.6,snow);
+  box(-3.1,0,-3.5,3.1,0.3,zRun+0.4,walk);
+  box(-3.1,0.3,-3.5,3.1,0.42,zRun+0.4,snow);
   box(-2.4,yTop-0.32,-3.4,2.4,yTop,-0.4,walk);
   {const p=W(0,yTop+0.04,-1.9);pushFlat(B.solid,snow,p[0],p[1],p[2],4.8,3.0,ang||0);}
   // опоры и перекрытия
@@ -1402,60 +1547,66 @@ function slideHill(B,x,z,ang,rng){
     const p=W(sx,0,sz);
     push(B.solid,CYL5,0x5a5a66,p[0],yTop+1.02,p[2],0,0.09,2.05,0.09);
   }
-  // жёлоб
-  const chW=0.92,chX=-1.3,N=7;
+  // жёлоб: дно «лицом вверх» (обратная намотка) и стенки по бокам
+  const chW=0.92,chX=-1.3,N=11;
   for(let k=0;k<N;k++){
     const t0=k/N,t1=(k+1)/N;
     const za=zTop+(zBot-zTop)*t0,zb=zTop+(zBot-zTop)*t1;
     const ya=yAt(t0),yb=yAt(t1);
-    pushQuadW(B,W(chX-chW,ya,za),W(chX+chW,ya,za),W(chX+chW,yb,zb),W(chX-chW,yb,zb),k%2?ice:ice2);
+    pushQuadWUp(B,W(chX-chW,ya,za),W(chX+chW,ya,za),W(chX+chW,yb,zb),W(chX-chW,yb,zb),k%2?ice:ice2);
     for(const sgn of[-1,1]){
       const sx=chX+sgn*chW;
-      pushQuadW(B,W(sx,ya,za),W(sx,yb,zb),W(sx,yb+0.46,zb),W(sx,ya+0.46,za),snow);
+      pushQuadW(B,W(sx,ya,za),W(sx,yb,zb),W(sx,yb+0.52,zb),W(sx,ya+0.52,za),snow);
     }
-    if(k%3===0){
+    if(k%4===0){
       const p=W(chX,yBot/2,za);
       push(B.solid,BOX,snow,p[0],Math.max(0.55,(ya-0.18)/2),p[2],ang||0,0.6,Math.max(0.5,ya-0.18),0.44);
     }
   }
+  // v116: выкат — ровный ледяной жёлоб продолжается за скатом, с бортиками и сугробом в конце
+  for(let k=0;k<6;k++){
+    const za=zBot+(zRun-zBot)*k/6, zb=zBot+(zRun-zBot)*(k+1)/6;
+    pushQuadWUp(B,W(chX-chW,yBot,za),W(chX+chW,yBot,za),W(chX+chW,yBot,zb),W(chX-chW,yBot,zb),k%2?ice2:ice);
+    for(const sgn of[-1,1]){
+      const sx=chX+sgn*chW;
+      pushQuadW(B,W(sx,yBot,za),W(sx,yBot,zb),W(sx,yBot+0.34,zb),W(sx,yBot+0.34,za),snow);
+    }
+  }
+  {const p=W(chX,0,zRun+0.1);push(B.solid,BOX,snow,p[0],0.55,p[2],ang||0,2.6,0.5,0.9);}
   // ступени
   const stX=1.45,stW=1.35,nS=11;
   for(let k=0;k<nS;k++){
     const t=k/(nS-1);
-    const zz=zBot-0.4+(zTop-0.2-(zBot-0.4))*t;
+    const zz=zRun-0.4+(zTop-0.2-(zRun-0.4))*t;
     const yy=0.42+(yTop-0.42)*t;
     box(stX,0.42,zz-0.34,stX+stW,yy+0.14,zz+0.34,k%2?walk:0x7f8392);
     const p=W(stX+stW/2,yy+0.15,zz);
     pushFlat(B.solid,snow,p[0],p[1],p[2],stW-0.08,0.62,ang||0);
   }
   // перила
-  for(let k=0;k<=6;k++){
-    const t=k/6;
-    const zz=zBot-0.4+(zTop-0.2-(zBot-0.4))*t,yy=0.42+(yTop-0.42)*t;
+  for(let k=0;k<=8;k++){
+    const t=k/8;
+    const zz=zRun-0.4+(zTop-0.2-(zRun-0.4))*t,yy=0.42+(yTop-0.42)*t;
     const p=W(stX+stW+0.07,yy+0.1,zz);
     push(B.solid,CYL5,0x5a5a66,p[0],p[1]+0.47,p[2],0,0.06,0.95,0.06);
   }
-  pushQuadW(B,W(stX+stW+0.02,1.42,zBot-0.4),W(stX+stW+0.12,1.42,zBot-0.4),
+  pushQuadW(B,W(stX+stW+0.02,1.42,zRun-0.4),W(stX+stW+0.12,1.42,zRun-0.4),
               W(stX+stW+0.12,yTop+0.95,zTop-0.2),W(stX+stW+0.02,yTop+0.95,zTop-0.2),0x9a9aa6);
   // свет: гирлянды по краям жёлоба, огни на арке и под навесом
-  for(let k=0;k<=9;k++){
-    const t=k/9,zz=zTop+(zBot-zTop)*t,yy=yAt(t)+0.52;
+  for(let k=0;k<=12;k++){
+    const t=k/12,zz=zTop+(zBot-zTop)*t,yy=yAt(t)+0.58;
     for(const sgn of[-1,1]){
       const p=W(chX+sgn*(chW+0.06),yy,zz);
       pt(B,p[0],p[1],p[2],FEST[k%FEST.length],0.45);
     }
   }
-  for(const lx of[-2.45,2.45]){
-    const p=W(lx,yTop+1.1,-1.8);
-    pt(B,p[0],p[1],p[2],WARM,1.9); pt(B,p[0],p[1],p[2],0xffe9b0,0.95);
-  }
+  // v116: фонари наверху горки убраны
   {const pa=W(-2.3,yTop+2.0,-1.8),pb=W(2.3,yTop+2.0,-1.8);
-   garland(B,pa[0],pa[1],pa[2],pb[0],pb[1],pb[2],0.35,0.45,rng,FEST);
-   const ps=W(0,yTop+0.6,-1.9); pt(B,ps[0],ps[1],ps[2],0xffe0a0,2.6);}
+   garland(B,pa[0],pa[1],pa[2],pb[0],pb[1],pb[2],0.35,0.45,rng,FEST);}
   // столкновения: корпус горки (rotate AABB)
   {const c=Math.abs(ca),s=Math.abs(sa);
-   const ex=3.4*c+4.9*s,ez=3.4*s+4.9*c;
-   aabb(B,x,z,ex,ez);}
+   const cxp=W(0,0,(zRun+0.4-3.5)/2),ex=3.4*c+(zRun+4.1)/2*s,ez=3.4*s+(zRun+4.1)/2*c;
+   aabb(B,cxp[0],cxp[2],ex,ez);}
   {const p=W(0,yTop+0.1,-1.9); anchor(B,p[0],p[1]+1.6,p[2]); regSpot(B,x,z,'slide',3.0,4.0);}
 }
 
@@ -1816,6 +1967,30 @@ const FACADE_VARIANTS=(()=>{
     wx2.fillStyle=wh;wx2.fillRect(0,0,256,96);
     wx2.fillStyle='rgba(0,0,0,0.16)';wx2.fillRect(0,80,256,16);   // тёмный плинтус
     wx2.fillStyle='rgba(0,0,0,0.08)';wx2.fillRect(0,0,256,10);    // лёгкая тень сверху
+    // v124: одиночный этаж (4 окна × 1 этаж = 8.4×3 м) — для нечётного остатка этажей.
+    // Без него ряд окон приходилось масштабировать нецелым числом тайлов, и этажи
+    // сплющивались до 1.5–2.6 м (окна 2-го этажа садились на витрину).
+    const c1=document.createElement('canvas');c1.width=256;c1.height=96;
+    const ox1=c1.getContext('2d');
+    const l1=document.createElement('canvas');l1.width=256;l1.height=96;
+    const ex1=l1.getContext('2d');
+    ox1.fillStyle=wh;ox1.fillRect(0,0,256,96);
+    ox1.fillStyle='rgba(0,0,0,0.10)';ox1.fillRect(0,88,256,8);
+    ex1.fillStyle='#000';ex1.fillRect(0,0,256,96);
+    for(let c=0;c<4;c++){
+      const x1=c*64;
+      const lit1=rng()<0.74;
+      ox1.fillStyle='#2a2420';ox1.fillRect(x1+8,29,48,39);
+      ox1.fillStyle=lit1?'#4a3a22':'#151b28';ox1.fillRect(x1+11,32,42,33);
+      ox1.fillStyle='#2a2420';ox1.fillRect(x1+30,32,4,33);ox1.fillRect(x1+11,46,42,3);
+      if(lit1){
+        const wc1=pick(litCols,rng);
+        ex1.fillStyle='#'+wc1.toString(16).padStart(6,'0');
+        ex1.fillRect(x1+11,32,42,33);
+        ex1.fillStyle='rgba(255,255,255,0.35)';
+        ex1.fillRect(x1+11,32,42,10);
+      }
+    }
     cx2.fillStyle=wh;cx2.fillRect(0,0,256,192);
     // лёгкая тень под каждым этажом
     cx2.fillStyle='rgba(0,0,0,0.10)';
@@ -1836,19 +2011,24 @@ const FACADE_VARIANTS=(()=>{
       }
     }
     const mk=cnv=>{const t=new THREE.CanvasTexture(cnv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;};
-    out.push({map:mk(cv),lit:mk(le),wall:mk(cw)});
+    out.push({map:mk(cv),lit:mk(le),wall:mk(cw),one:mk(c1),oneLit:mk(l1)});
   }
   return out;
 })();
 const FACADE_MATS=FACADE_VARIANTS.map(v=>new THREE.MeshLambertMaterial({map:v.map,emissive:0xffffff,emissiveMap:v.lit,emissiveIntensity:1.05}));
 const FACADE_WALL_MATS=FACADE_VARIANTS.map(v=>new THREE.MeshLambertMaterial({map:v.wall}));
+// v124: материал одиночного этажа (4×1) для нечётного остатка этажей
+const FACADE_ONE_MATS=FACADE_VARIANTS.map(v=>new THREE.MeshLambertMaterial({map:v.one,emissive:0xffffff,emissiveMap:v.oneLit,emissiveIntensity:1.05}));
 // Текстурированный корпус дома (только ближний слой; UV масштабируем по граням под реальные размеры)
 function pushFacadeBox(B,v,list,cx,cy,cz,w,h,d,tileH){
   if(!list[v])list[v]=[];
   const g=BOX.clone();
   const uv=g.attributes.uv;
-  const su=[d/FACADE_TILE_W,d/FACADE_TILE_W,0.002,0.002,w/FACADE_TILE_W,w/FACADE_TILE_W];
-  const sv=[h/tileH,h/tileH,0.002,0.002,h/tileH,h/tileH];
+  // v116: число повторов текстуры — целое, иначе на углу оставалось «пол-окна».
+  const nu=Math.max(1,Math.round(d/FACADE_TILE_W)), nw=Math.max(1,Math.round(w/FACADE_TILE_W));
+  const nv=Math.max(1,Math.round(h/tileH));
+  const su=[nu,nu,0.002,0.002,nw,nw];
+  const sv=[nv,nv,0.002,0.002,nv,nv];
   for(let f=0;f<6;f++)for(let k=0;k<4;k++){
     const i=f*4+k;
     uv.setXY(i,uv.getX(i)*su[f],uv.getY(i)*sv[f]);
@@ -1859,13 +2039,25 @@ function pushFacadeBox(B,v,list,cx,cy,cz,w,h,d,tileH){
 }
 // Корпус дома: обычный — один бокс с окнами; витринный — цоколь (глухая стена) + этажи с окнами,
 // иначе «глухой ряд» в повторяющемся тайле 4×2 давал бы окна через этаж
+// v124: этажи выкладываются снизу вверх целыми тайлами 6 м (2 этажа), а нечётный остаток —
+// одиночным тайлом 3 м. Раньше было nv=round(h/6) на один бокс: при чётном числе этажей
+// (и у двухэтажных домов в переулках) ряд окон растягивался/сжимался — этаж выходил 1.5–2.6 м
+// вместо 3, и стекло нижнего окна опускалось с 3.875 до 3.44 — прямо на вывеску витрины.
+const FLOOR_H=3.0;
+function pushFacadeRows(B,v,cx,cz,w,d,y0,floors){
+  const full=Math.floor(floors/2)*2;
+  for(let f=0;f<full;f+=2)
+    pushFacadeBox(B,v,B.fac,cx,y0+f*FLOOR_H+FLOOR_H,cz,w,FLOOR_H*2,d,FACADE_TILE_H);
+  if(full<floors)
+    pushFacadeBox(B,v,B.fac1,cx,y0+full*FLOOR_H+FLOOR_H/2,cz,w,FLOOR_H,d,FLOOR_H);
+}
 function pushFacade(B,v,cx,cz,w,h,d,shops){
   if(shops){
-    const h1=3, h2=h-h1;
+    const h1=FLOOR_H, h2=h-h1;
     pushFacadeBox(B,v,B.wtex,cx,h1/2,cz,w,h1,d,FACADE_TILE_G);      // цоколь 0..3 — глухая стена
-    pushFacadeBox(B,v,B.fac,cx,h1+h2/2,cz,w,h2,d,FACADE_TILE_H);    // этажи 3..H — окна
+    pushFacadeRows(B,v,cx,cz,w,d,h1,h2/FLOOR_H);                    // этажи 3..H — окна
   } else {
-    pushFacadeBox(B,v,B.fac,cx,h/2,cz,w,h,d,FACADE_TILE_H);
+    pushFacadeRows(B,v,cx,cz,w,d,0,h/FLOOR_H);
   }
 }
 // v94: навес не должен влезать в соседний дом и в другой навес. В переулках дома стоят
@@ -1899,7 +2091,6 @@ function building(B,cx,cz,w,d,fl,rng,shops,noAwn){
   if(farMode)push(B.solid,BOX,col,cx,H/2,cz,0,w,H,d); // дальний слой — простой крашеный бокс, как раньше
   else pushFacade(B,fv,cx,cz,w,H,d,shops);            // ближний слой — текстурированный корпус (цоколь отдельно у витринных)
   push(B.solid,BOX,col,cx,H+0.18,cz,0,w+0.5,0.5,d+0.5);
-  push(B.solid,BOX,SNOW_TOP,cx,H+0.48,cz,0,w+0.3,0.14,d+0.3);
   if(rng()<0.4) push(B.solid,BOX,0x5a4a44,cx+w*0.2,H+0.9,cz-d*0.15,0,0.9,1.6,0.9);
   // гирлянда по краю крыши
   const hy=H+0.75;
@@ -1934,19 +2125,19 @@ function building(B,cx,cz,w,d,fl,rng,shops,noAwn){
         const px=ax==='z'?cx+t*len:cx+off/2+Math.sign(off)*0.04;
         const pz=ax==='z'?cz+off/2+Math.sign(off)*0.04:cz+t*len;
         const scol=pick(SHOP_LIT,rng);
-        // v94: витрина 0.25…2.65 — целиком ниже навеса. Раньше стекло было 0.2…2.8, а передняя
-        // кромка наклонного навеса опускалась до 2.67, и стекло торчало над козырьком.
-        if(ax==='z') push(B.emi,BOX,scol,px,1.45,pz,0,2.5,2.4,0.05);
-        else push(B.emi,BOX,scol,px,1.45,pz,0,0.05,2.4,2.5);
+        // v124: витрина 0.25…2.30 (было 0.25…2.65) — верх стекла опущен на 0.35 м,
+        // чтобы вся витрина с навесом и вывеской заведомо не доставала до окон 2-го этажа.
+        if(ax==='z') push(B.emi,BOX,scol,px,1.275,pz,0,2.5,2.05,0.05);
+        else push(B.emi,BOX,scol,px,1.275,pz,0,0.05,2.05,2.5);
         // блик-отражение на стекле
-        if(ax==='z') push(B.emi,BOX,0xfff8e6,px+rand(-0.8,0.8),1.45,pz+0.03,0,0.22,2.4,0.02);
-        else push(B.emi,BOX,0xfff8e6,px+0.03,1.45,pz+rand(-0.8,0.8),0,0.02,2.4,0.22);
-        // навес 2.725…3.175 — выше стекла, ниже вывески и окон 2-го этажа (с 3.87)
+        if(ax==='z') push(B.emi,BOX,0xfff8e6,px+rand(-0.8,0.8),1.275,pz+0.03,0,0.22,2.05,0.02);
+        else push(B.emi,BOX,0xfff8e6,px+0.03,1.275,pz+rand(-0.8,0.8),0,0.02,2.05,0.22);
+        // навес 2.47…2.88 — выше стекла, ниже вывески и окон 2-го этажа (с 3.875)
         const ac=pick(AWNING,rng), sg=Math.sign(off), TR=0.30;
         let ag=null;
         if(!noAwn){ // v95: у домов в застроенных полосах навесов нет — переулок всего 3.6 м
-          if(ax==='z') ag=pushE(B.solid,BOX,ac,px,2.95,pz+sg*0.55,sg*TR,0,0,2.6,0.1,1.2);
-          else ag=pushE(B.solid,BOX,ac,px+sg*0.55,2.95,pz,0,0,-sg*TR,1.2,0.1,2.6);
+          if(ax==='z') ag=pushE(B.solid,BOX,ac,px,2.65,pz+sg*0.55,sg*TR,0,0,2.6,0.1,1.2);
+          else ag=pushE(B.solid,BOX,ac,px+sg*0.55,2.65,pz,0,0,-sg*TR,1.2,0.1,2.6);
         }
         if(ag&&B.awn){ // v94: габарит навеса в плане — по нему потом выкидываем упёршиеся навесы
           const RE=1.18, HW=1.30;
@@ -1956,10 +2147,10 @@ function building(B,cx,cz,w,d,fl,rng,shops,noAwn){
         }
         // вывеска
         const sc=pick([0xff6a5a,0x5ad0ff,0xffd25a,0x7aff9a,0xff8ae0],rng);
-        // плашка-вывеска в полосе между навесом (3.175) и окнами 2-го этажа (3.87)
-        if(ax==='z') push(B.emi,BOX,sc,px,3.45,pz+Math.sign(off)*0.05,0,2.3,0.5,0.1);
-        else push(B.emi,BOX,sc,px+Math.sign(off)*0.05,3.45,pz,0,0.1,0.5,2.3);
-        pt(B,px,3.45,pz+(ax==='z'?Math.sign(off)*0.25:0),sc,1.5);
+        // плашка-вывеска 2.955…3.305 — в полосе между навесом (2.88) и окнами 2-го этажа (3.875)
+        if(ax==='z') push(B.emi,BOX,sc,px,3.13,pz+Math.sign(off)*0.05,0,2.3,0.35,0.1);
+        else push(B.emi,BOX,sc,px+Math.sign(off)*0.05,3.13,pz,0,0.1,0.35,2.3);
+        pt(B,px,3.13,pz+(ax==='z'?Math.sign(off)*0.25:0),sc,1.5);
         anchor(B,px,2.2,pz);
       }
     }
@@ -1978,14 +2169,16 @@ function nutcracker(B,x,z,rng){
   push(B.solid,SPH,0xf0c8a0,x,1.85,z,0,0.22,0.22,0.22);
   push(B.solid,CYL5,0x20202c,x,2.15,z,0,0.24,0.28,0.24);
   push(B.solid,SPH,0xf0f0f0,x,1.72,z+0.1,0,0.14,0.18,0.1);
-  pt(B,x,1.85,z+0.2,WARM,0.7);
+  // v116: глаза и без подсветки
+  push(B.solid,SPH,0x101018,x-0.085,1.90,z+0.225,0,0.048,0.058,0.035);
+  push(B.solid,SPH,0x101018,x+0.085,1.90,z+0.225,0,0.048,0.058,0.035);
+  push(B.solid,BOX,0x8a1a1a,x,1.63,z+0.225,0,0.22,0.055,0.035);
   aabb(B,x,z,0.35,0.35);
 }
 function fountain(B,x,z,rng){
   push(B.solid,CYL6,0x8a8a96,x,0.4,z,0,2.4,0.8,2.4);
   push(B.solid,CYL6,0x9ab0d0,x,0.82,z,0,2.0,0.1,2.0);
   push(B.solid,CONE6,0xcfe0f4,x,1.4,z,0,1.2,1.4,1.2);
-  pt(B,x,1.8,z,0xaee2ff,1.6);
   aabb(B,x,z,2.4,2.4);
   // v85: точка интереса стояла в центре чаши, то есть внутри её же зоны столкновения —
   // пешеходы упирались в фонтан и «застревали». Теперь места с двух сторон от чаши.
@@ -2094,12 +2287,11 @@ function gEntrance(B,cx,fz,wallZ,baseY,w,dx,mode,rng,cw){   // v84: cw — ши�
   // v84: у библиотеки козырёк должен пройти между колоннами, поэтому его ширину можно задать
   const cwid=cw||(w+2.6), cpx=cwid/2-0.30;
   push(B.solid,BOX,0xcabf9e,dxp,cy,wallZ+0.65,0,cwid,0.18,1.7); // козырёк
-  push(B.solid,BOX,SNOW_TOP,dxp,cy+0.17,wallZ+0.65,0,cwid+0.2,0.16,1.9);
   push(B.solid,CYL5,0x8a8a96,dxp-cpx,cy/2,wallZ+1.35,0,0.07,cy,0.07);
   push(B.solid,CYL5,0x8a8a96,dxp+cpx,cy/2,wallZ+1.35,0,0.07,cy,0.07);
   aabb(B,dxp-cpx,wallZ+1.35,0.24,0.24);   // v66: трубы — препятствие
   aabb(B,dxp+cpx,wallZ+1.35,0.24,0.24);
-  garland(B,dxp-cpx,cy-0.25,wallZ+1.35,dxp+cpx,cy-0.25,wallZ+1.35,0.15,0.5,rng,FEST);
+  // v116: гирлянда над козырьком (раньше висела ПОД ним на уровне 4.9 м и закрывала вход)
 }
 // ── 1. МУЗЕЙ ── бывшее монументальное здание (оформление не тронуто)
 function bMuseum(B,cx,cz,rng){
@@ -2405,7 +2597,6 @@ function mPlinth(B,cx,cz,w,d,dy){
 function mCornice(B,cx,cz,w,d,y,snow){
   mBox(B,B.solid,0xcabf9e,cx,y,cz,w+0.72,0.70,d+0.72);
   mBox(B,B.solid,0xe2d8bc,cx,y+0.42,cz,w+0.92,0.18,d+0.92);
-  if(snow!==false)mBox(B,B.solid,SNOW_TOP,cx,y+0.56,cz,w+0.96,0.10,d+0.96);
 }
 function mWinZ(B,x,y,z,sgn,lit,rng,o){
   const lw=o.lw||1.30, lh=o.lh||2.00;
@@ -2492,7 +2683,6 @@ function mFacade(B,cx,cz,w,d,y0,floors,rng,o){
   for(let f=4;f<floors;f+=4){
     const y=y0+f*M_FH;
     mBox(B,B.solid,0xd8ccaa,cx,y,cz,w+0.46,0.22,d+0.46);
-    mBox(B,B.solid,SNOW_TOP,cx,y+0.16,cz,w+0.52,0.06,d+0.52);
   }
 }
 function mRoofRail(B,cx,cz,w,d,y){
@@ -2510,8 +2700,6 @@ function mRoofRail(B,cx,cz,w,d,y){
   mBox(B,B.solid,0xd8ccaa,cx,y+0.82,z0,w+0.06,0.16,0.22);
   mBox(B,B.solid,0xd8ccaa,x1,y+0.82,cz,0.22,0.16,d+0.06);
   mBox(B,B.solid,0xd8ccaa,x0,y+0.82,cz,0.22,0.16,d+0.06);
-  mBox(B,B.solid,SNOW_TOP,cx,y+0.93,z1,w+0.04,0.07,0.18);
-  mBox(B,B.solid,SNOW_TOP,cx,y+0.93,z0,w+0.04,0.07,0.18);
 }
 function mGarlandRing(B,cx,cz,w,d,y,rng,sc){
   const k=sc===undefined?0.55:sc;
@@ -2519,6 +2707,15 @@ function mGarlandRing(B,cx,cz,w,d,y,rng,sc){
   garland(B,cx+w/2+0.3,y,cz-d/2-0.3,cx+w/2+0.3,y,cz+d/2+0.3,0.30,0.95,rng,FEST,k);
   garland(B,cx-w/2-0.3,y,cz-d/2-0.3,cx+w/2+0.3,y,cz-d/2-0.3,0.30,0.95,rng,FEST,k);
   garland(B,cx-w/2-0.3,y,cz+d/2+0.3,cx+w/2+0.3,y,cz+d/2+0.3,0.30,0.95,rng,FEST,k);
+}
+// v116: вытянутый (эллиптический в разрезе) купол — для дворца
+function mDomeTall(B,cx,y,cz,r,h,col){
+  const dh=r*0.55;
+  push(B.solid,CYL20,0xd8ccaa,cx,y+dh/2,cz,0,r*0.70,dh,r*0.70);
+  push(B.solid,CYL20,0xcabf9e,cx,y+dh+0.12,cz,0,r*0.84,0.24,r*0.84);
+  push(B.solid,SPH,col,cx,y+dh+h*0.52,cz,0,r,h*0.56,r);
+  push(B.solid,CYL5,0xd8ccaa,cx,y+dh+h*1.04,cz,0,r*0.10,h*0.30,r*0.10);
+  push(B.solid,SPH,0xffd86a,cx,y+dh+h*1.24,cz,0,r*0.09,r*0.11,r*0.09);
 }
 function mDomeBig(B,cx,y,cz,r,col){
   const dh=r*0.62;
@@ -2528,7 +2725,6 @@ function mDomeBig(B,cx,y,cz,r,col){
   push(B.solid,CYL20,0xd8ccaa,cx,y+dh/2-dp/2,cz,0,r*0.80,dh+dp,r*0.80);
   push(B.solid,CYL20,0xcabf9e,cx,y+dh+0.18,cz,0,r*0.92,0.36,r*0.92);
   push(B.solid,SPH,col,cx,y+dh+r*0.58,cz,0,r,r*0.96,r);
-  push(B.solid,CYL20,SNOW_TOP,cx,y+dh+0.40,cz,0,r*0.94,0.10,r*0.94); // v74: снежный воротник у основания купола
   push(B.solid,CYL5,0xd8ccaa,cx,y+dh+r*1.38,cz,0,r*0.16,r*0.62,r*0.16);
   push(B.solid,SPH,0xffd86a,cx,y+dh+r*1.77,cz,0,r*0.13,r*0.16,r*0.13);
   pt(B,cx,y+dh+r*1.77,cz,0xffd86a,0.28);
@@ -2587,10 +2783,8 @@ function mMuseum(B,cx,cz,rng){
     mBox(B,B.solid,0xd8ccaa,x,17.06,pz,1.16,0.36,1.16);  // капитель под антаблементом
   }
   mBox(B,B.solid,0xcabf9e,cx,17.85,pz,span+2.4,1.2,2.9);
-  mBox(B,B.solid,SNOW_TOP,cx,18.52,pz,span+2.6,0.13,3.1);
   // v83: ярусы аттика стояли с зазором 0.17 м, а снежная плита — 0.48 м над ними
   for(let i=0;i<4;i++) mBox(B,B.solid,0xd2c4a0,cx,18.50+i*0.85,pz,span+1.6-i*2.2,1.0,2.4);
-  mBox(B,B.solid,SNOW_TOP,cx,21.62,pz,span-4.6,0.12,2.2);
   // верхний ярус
   const uw=13,ud=9,uy=y0+floors*M_FH;
   mBox(B,B.solid,0xd2c4a0,cx,uy+0.35,cz,uw,0.7,ud);
@@ -2616,7 +2810,8 @@ function mMuseum(B,cx,cz,rng){
 function mTheater(B,cx,cz,rng){
   // v92: зал вырос в плане — 24 × 17 м против 20 × 14, площадь зала 408 м² вместо 280.
   // Окон стало втрое меньше: шаг 4.6 м и только 4 яруса из 7 (было 238, стало ~80).
-  const w=24,d=17,y0=1.6,floors=7,H=y0+floors*M_FH;
+  // v116: зал ещё больше (25 × 17.5 м, 8 ярусов), вход раскрыт шире, козырёк над дверью
+  const w=25,d=17.5,y0=1.6,floors=8,H=y0+floors*M_FH;
   mPlinth(B,cx,cz,w-1.2,d-1.2);   // цоколь 24.8 x 17.8 — не выходит за фундаментную плиту 25 x 23
   mWalls(B,cx,cz,w,d,y0,H,0xd2c4a0);
   // v93: у нижнего ряда подоконники убраны — они стояли на полу портика (1.6 м) и читались
@@ -2645,14 +2840,12 @@ function mTheater(B,cx,cz,rng){
     const a=s*(0.29+(i+0.5)*0.09), x=cx+Math.sin(a)*Rp, z=czp+Math.cos(a)*Rp;
     mBox(B,B.solid,0xcabf9e,x,18.94,z,1.30,0.68,1.45,a);
     mBox(B,B.solid,0xd8ccaa,x,19.46,z,1.36,0.36,1.78,a);
-    mBox(B,B.solid,SNOW_TOP,x,19.70,z,1.40,0.12,1.84,a);
     mBox(B,B.solid,0xd2c4a0,x,20.02,z,1.30,0.52,1.32,a);
   }
   // прямая перемычка над раскрытым центральным пролётом
   const xm=Math.sin(0.29)*Rp, zm=czp+Math.cos(0.29)*Rp;
   mBox(B,B.solid,0xcabf9e,cx,18.94,zm,2*xm+0.55,0.68,1.45);
   mBox(B,B.solid,0xd8ccaa,cx,19.46,zm,2*xm+0.62,0.36,1.78);
-  mBox(B,B.solid,SNOW_TOP,cx,19.70,zm,2*xm+0.66,0.12,1.84);
   mBox(B,B.solid,0xd2c4a0,cx,20.02,zm,2*xm+0.55,0.52,1.32);
   // потолок портика — диск под антаблементом, доходит до колонн
   push(B.solid,CYL20,0xe6dcc0,cx,18.35,czp,0,Rp+0.05,0.50,Rp+0.05);
@@ -2675,7 +2868,7 @@ function mTheater(B,cx,cz,rng){
   push(B.solid,SPH,GCUR,tx,54.1,tz,0,0.45,0.35,0.45);
   pt(B,tx,54.1,tz,GCUR,0.5);
   for(const sx of[-1,1]) gFlag(B,cx+sx*(w/2-1.0),y0+floors*M_FH+1.0,cz+d/2-1.0,rng);
-  mEntry(B,cx,cz,cz+d/2+0.02,cz+d/2+0.18,3.0,1.6,rng);
+  mEntry(B,cx,cz,cz+d/2+0.02,cz+d/2+0.18,3.4,1.6,rng,3.7);   // v116: козырёк проходит между колоннами портика
   anchor(B,cx,5.0,cz+d/2+3.4);
   aabb(B,cx,cz,w/2+1.35,d/2+1.35);
   aabb(B,tx,tz,tw/2+0.85,td/2+0.85);
@@ -2697,7 +2890,6 @@ function mChurch(B,cx,cz,rng){
   mCornice(B,cx,cz,w,d,y0+floors*M_FH);
   // двускатная крыша ступенями
   for(let i=0;i<4;i++) mBox(B,B.solid,0x8a8478,cx,y0+floors*M_FH+0.6+i*1.15,cz,w+0.8-i*2.0,1.25,d+0.6);
-  mBox(B,B.solid,SNOW_TOP,cx,y0+floors*M_FH+4.9,cz,w-6.0,0.14,d+0.7);
   mGarlandRing(B,cx,cz,w,d,y0+floors*M_FH-1.0,rng,0.55);
   // апсида
   // v83: апсида стояла с 2.6 м до 16.6 м — 7.6-метровый барабан висел в воздухе
@@ -2706,7 +2898,6 @@ function mChurch(B,cx,cz,rng){
   // квартала (2.2 м по проезжей части). Теперь она меньше и ближе к стене: предел 13.8 м.
   push(B.solid,CYL20,0xcfc3a2,cx,8.3,cz-d/2-0.7,0,2.6,16.6,2.6);
   push(B.solid,SPH,0x8a8478,cx,y0+15.4,cz-d/2-0.7,0,2.7,2.3,2.7);
-  push(B.solid,SPH,SNOW_TOP,cx,y0+15.6,cz-d/2-0.7,0,2.35,1.4,2.35);
   // звонница у переднего правого угла
   // v89: звонница сдвинута на 0.2 м влево — козырёк входа больше не входит в её стену
   const tx=cx-5.0,tz=cz+d/2-3.2,tw=6.6,td=6.6;
@@ -2724,7 +2915,6 @@ function mChurch(B,cx,cz,rng){
   // шпиль
   push(B.solid,CYL6,0xcfc3a2,tx,48.4,tz,0,2.9,5.6,2.9);
   push(B.solid,CONE6,0x8a8478,tx,53.9,tz,0,2.7,5.6,2.7);   // v83: низ конуса 51.1 (было 51.3 — щель 0.1 над фонарём)
-  push(B.solid,CONE6,SNOW_TOP,tx,54.5,tz,0,1.9,2.8,1.9);
   mBox(B,B.solid,GCUR,tx,57.6,tz,0.14,2.2,0.14);
   mBox(B,B.solid,GCUR,tx,58.3,tz,0.9,0.13,0.13);
   pt(B,tx,58.3,tz,GCUR,0.5);
@@ -2740,7 +2930,7 @@ function mChurch(B,cx,cz,rng){
 // ── 4. ВОКЗАЛ: стеклянный свод, три арки и часовая башня ──
 // ── 4. ВОКЗАЛ: длинный низкий корпус, стеклянный свод и приземистая часовая башня ──
 function mStation(B,cx,cz,rng){
-  const w=24,d=13,y0=1.6,floors=5,H=y0+floors*M_FH;   // v91: 7 этажей -> 5, ширина 20 -> 24
+  const w=25,d=15,y0=1.6,floors=6,H=y0+floors*M_FH;   // v116: вокзал крупнее — 25 × 15 м, 6 ярусов
   mPlinth(B,cx,cz,w,d);
   mWalls(B,cx,cz,w,d,y0,H,0xd2c4a0);
   // v93: на первом этаже лицевого фасада окон нет — они стояли в створах трёх входных арок
@@ -2752,7 +2942,6 @@ function mStation(B,cx,cz,rng){
   // v91: свод из двух ярусов вместо четырёх — крыша больше не перерастает корпус
   for(let i=0;i<2;i++){
     mBox(B,B.emi,0xbfe4ff,cx,H+0.9+i*1.15,cz,w-4.0-i*4.6,1.3,d-1.6-i*1.8);
-    mBox(B,B.solid,SNOW_TOP,cx,H+1.50+i*1.15,cz,w-4.2-i*4.6,0.18,d-1.4-i*1.8);
   }
   // три входные арки
   for(const fx of[-8.2,0,8.2]){
@@ -2760,6 +2949,22 @@ function mStation(B,cx,cz,rng){
     mBox(B,B.solid,0xbfb294,cx+fx+1.7,3.6,cz+d/2+0.55,1.4,4.0,1.1);
     mBox(B,B.solid,0xbfb294,cx+fx,5.9,cz+d/2+0.55,4.8,1.0,1.1);
     mBox(B,B.emi,0xffe2ae,cx+fx,3.5,cz+d/2+1.12,2.0,3.0,0.08);
+  }
+  // v116: центральный ВХОД — створ с двумя полотнами, ступени, навес на столбах и вывеска
+  {
+    const fz=cz+d/2;
+    gSteps(B,cx,fz,7.0,1.6);
+    mBox(B,B.solid,0x4a3222,cx-1.55,1.6+1.55,fz+0.10,2.9,3.1,0.16);
+    mBox(B,B.solid,0x4a3222,cx+1.55,1.6+1.55,fz+0.10,2.9,3.1,0.16);
+    mBox(B,B.solid,0x8a7a5a,cx,1.6+3.15,fz+0.12,6.6,0.30,0.22);
+    mBox(B,B.emi,0xffe2ae,cx,1.6+2.55,fz+0.13,2.2,0.28,0.06);   // стеклянная фрамуга
+    mBox(B,B.solid,0xcabf9e,cx,1.6+4.35,fz+1.35,9.2,0.24,3.0);  // навес
+    mBox(B,B.solid,SNOW_TOP,cx,1.6+4.45,fz+1.35,9.4,0.10,3.2);
+    for(const sx of[-1,1]) mBox(B,B.solid,0x8a8a96,cx+sx*4.35,1.6+2.1,fz+2.55,0.16,4.2,0.16);
+    aabb(B,cx-4.35,fz+2.55,0.24,0.24); aabb(B,cx+4.35,fz+2.55,0.24,0.24);
+    gBanner(B,cx,1.6+5.5,fz+0.9,'ВОКЗАЛ','#243040');
+    clockDrum(B,cx,1.6+10.4,fz+0.30,0,2.15,0.55);               // вокзальные часы на фасаде — видно со стороны площади
+    addClock(B,cx,1.6+10.4,fz+0.62,0,2.05);
   }
   // v93: башня поднята (низ 1.6 -> верх 29.2). Раньше циферблат на 20.6 м нижним краем
   // (18.15) уходил внутрь стеклянного свода корпуса (верх 20.59) — часы «не влезали».
@@ -2778,8 +2983,7 @@ function mStation(B,cx,cz,rng){
   addClock(B,tx,25.1,tz+td/2+0.56,0,2.35);
   addClock(B,tx,25.1,tz-td/2-0.56,Math.PI,2.35);
   mDomeBig(B,tx,29.5,tz,2.6,GCUR);
-  mEntry(B,cx,cz,cz+d/2+0.02,cz+d/2+0.18,3.2,1.6,rng);
-  anchor(B,cx,5.0,cz+d/2+3.5);
+  anchor(B,cx,5.0,cz+d/2+3.5);   // v116: вход построен выше отдельным порталом
   aabb(B,cx,cz,w/2+1.35,d/2+1.35);
   aabb(B,tx,tz,tw/2+1.35,td/2+1.35);
   for(const sx of[-1,1]) regSpot(B,cx+sx*(w/2-1.2),cz+d/2+2.2,'yard',1.0,1.0);
@@ -2814,8 +3018,8 @@ function mTownhall(B,cx,cz,rng){
   mRoofRail(B,tx,tz,tw,td,47.6);
   mGarlandRing(B,tx,tz,tw,td,46.5,rng,0.6);
   // v89: вместо пустого круга — часовой барабан с настоящим циферблатом (см. вокзал)
-  clockDrum(B,tx,37.0,tz+td/2+0.25,0,3.15,0.60);
-  addClock(B,tx,37.0,tz+td/2+0.56,0,3.00);
+  clockDrum(B,tx,37.0,tz+td/2+0.25,0,3.45,0.60);
+  addClock(B,tx,37.0,tz+td/2+0.56,0,3.30);
   mDomeBig(B,tx,49.0,tz,4.4,GCUR);
   // двор: фонтан и фонарики
   fountain(B,cx,cz+1.0,rng);
@@ -2837,7 +3041,7 @@ function mUniversity(B,cx,cz,rng){
   // в 0.1 м ВНУТРИ торцевой стены корпуса, и стена корпуса с наличниками окон торчала наружу
   // из павильона: по бокам читалось наложение двух стен. Теперь торцы корпуса (±10) целиком
   // уходят внутрь павильонов (8…12), снаружи остаётся один чистый торец.
-  const bz=cz-1.0,w=20,d=9;
+  const bz=cz-4.2,w=21,d=9;   // v116: корпус сдвинут вглубь — перед ним кампус на полквартала
   mPlinth(B,cx,bz,w,d);
   mWalls(B,cx,bz,w,d,y0,H,0xd2c4a0);
   mFacade(B,cx,bz,w,d,y0,floors,rng,{door:true,lit:0xffe2ae,lw:1.15,lh:2.0});
@@ -2855,30 +3059,43 @@ function mUniversity(B,cx,cz,rng){
     mCornerVases(B,px,pz,pw,pd,ph+0.7);
     mGarlandRing(B,px,pz,pw,pd,ph-0.9,rng,0.55);
     mBox(B,B.solid,0xd2c4a0,px,ph+1.55,pz,pw-1.2,2.4,pd-1.2);
-    mBox(B,B.solid,SNOW_TOP,px,ph+2.80,pz,pw-1.0,0.12,pd-1.0);
     aabb(B,px,pz,pw/2+1.35,pd/2+1.35);
   }
   // портик: шесть колонн, антаблемент и ступенчатый аттик; центральный пролёт 4.4 м раскрыт
-  const pz=cz+5.0;
+  const pz=cz+0.5;
   mPorticoSteps(B,cx,pz,11.8,4.0,1.6);
   for(const xc of[-5.2,-3.7,-2.2,2.2,3.7,5.2]){
-    const x=cx+xc,cz2=cz+5.6;
+    const x=cx+xc,cz2=cz+1.1;
     push(B.solid,CYL6,0xe4d8b8,x,1.6+5.6,cz2,0,0.46,11.2,0.46);
     mBox(B,B.solid,0xd8ccaa,x,1.68,cz2,1.14,0.16,1.14);
     mBox(B,B.solid,0xd8ccaa,x,1.90,cz2,0.96,0.28,0.96);
     mBox(B,B.solid,0xd8ccaa,x,12.70,cz2,1.06,0.36,1.06);
   }
   mBox(B,B.solid,0xcabf9e,cx,13.35,pz,12.4,1.0,3.4);
-  mBox(B,B.solid,SNOW_TOP,cx,13.92,pz,12.6,0.12,3.6);
   for(let i=0;i<3;i++) mBox(B,B.solid,0xd2c4a0,cx,14.45+i*0.75,pz,11.8-i*2.6,0.8,2.2);
-  mBox(B,B.solid,SNOW_TOP,cx,16.60,pz,9.0,0.12,2.0);
   mEntry(B,cx,cz,bz+d/2+0.02,bz+d/2+0.18,3.2,1.6,rng,4.2);
   anchor(B,cx,5.0,cz+10.5);
   aabb(B,cx,bz,w/2+1.35,d/2+1.35);
   aabb(B,cx,pz,6.0,2.1);       // терраса портика
-  // точки интереса — перед торцами павильонов, вне их зон столкновения
-  regSpot(B,cx-8.5,cz+7.6,'yard',1.0,1.0);
-  regSpot(B,cx+8.5,cz+7.6,'yard',1.0,1.0);
+  // v116: КАМПУС. Университет — это не один корпус, а весь квартал: перед зданием
+  // площадь с памятником, огромной ёлкой, фонтаном, лавочками и дорожками.
+  {
+    gFlat(B,0x9a98a8,cx,0.155,cz+6.9,3.0,12.4);
+    gFlat(B,0x9a98a8,cx,0.155,cz+3.0,20.0,2.6);
+    monument(B,cx-7.0,cz+7.4,rng);
+    withGround(cx+7.0,cz+7.2,()=>firTree(B,cx+7.0,cz+7.2,2.25,rng,true));
+    fountain(B,cx,cz+5.6,rng);
+    bench(B,cx-4.0,cz+6.2,Math.PI/2,rng);
+    bench(B,cx+4.0,cz+6.2,-Math.PI/2,rng);
+    bench(B,cx-7.0,cz+11.2,0,rng);
+    bench(B,cx+7.0,cz+11.0,0,rng);
+    smallLamp(B,cx-9.6,cz+4.0); smallLamp(B,cx+9.6,cz+4.0);
+    smallLamp(B,cx-9.6,cz+11.0); smallLamp(B,cx+9.6,cz+11.0);
+    garland(B,cx-1.5,4.2,cz+8.6,cx+1.5,4.2,cz+8.6,0.2,0.6,rng,FEST);
+    regSpot(B,cx-7.0,cz+9.9,'yard',1.0,1.0);
+    regSpot(B,cx+7.0,cz+9.8,'yard',1.0,1.0);
+    regSpot(B,cx,cz+1.9,'yard',1.0,1.0);
+  }
 }
 
 // ── 7. ДВОРЕЦ: U-образный корпус, центральный купол, парадный двор ──
@@ -2908,9 +3125,8 @@ function mPalace(B,cx,cz,rng){
     mCornice(B,stx,stz,stw,std,21.6);
     mRoofRail(B,stx,stz,stw,std,21.6);
     mGarlandRing(B,stx,stz,stw,std,20.5,rng,0.5);
-    push(B.solid,CONE6,GCUR,stx,23.3,stz,0,3.2,3.4,3.2);
-    push(B.solid,SPH,0xffd86a,stx,25.2,stz,0,0.22,0.24,0.22);
-    gFlag(B,stx,25.0,stz,rng);
+    mDomeTall(B,stx,21.6,stz,1.85,4.4,GCUR);   // v116: вытянутый купол на боковой башне
+    gFlag(B,stx,28.7,stz,rng);
     aabb(B,stx,stz,stw/2+1.35,std/2+1.35);
   }
   // центральная башня и купол
@@ -2922,7 +3138,12 @@ function mPalace(B,cx,cz,rng){
   mCornice(B,tx,tz,tw,td,27.6);
   mRoofRail(B,tx,tz,tw,td,27.6);
   mGarlandRing(B,tx,tz,tw,td,26.5,rng,0.6);
-  mDomeBig(B,tx,28.0,tz,4.0,GCUR);
+  // v116: пять вытянутых куполов по гребню дворца
+  mDomeTall(B,tx,28.0,tz,3.9,9.6,GCUR);
+  mDomeTall(B,cx-4.65,H+0.05,bz,2.4,6.0,GCUR);
+  mDomeTall(B,cx+4.65,H+0.05,bz,2.4,6.0,GCUR);
+  mDomeTall(B,cx-7.1,H+0.05,bz,1.7,4.4,GCUR);
+  mDomeTall(B,cx+7.1,H+0.05,bz,1.7,4.4,GCUR);
   // двор: статуи, гирлянды между крыльями
   for(const sx of[-1,1]){
     mStatue(B,cx+sx*4.2,0.15,cz+9.6,rng);
@@ -2964,7 +3185,6 @@ function mLibrary(B,cx,cz,rng){
     mBox(B,B.solid,0xd8ccaa,x,17.08,lz,1.02,0.44,1.02);  // капитель
   }
   mBox(B,B.solid,0xcabf9e,cx,17.8,lz,16.6,1.0,2.4);
-  mBox(B,B.solid,SNOW_TOP,cx,18.40,lz,16.8,0.12,2.6);
   for(let i=0;i<3;i++) mBox(B,B.solid,0xd2c4a0,cx,18.35+i*0.8,lz,15.8-i*3.4,0.95,2.0);
   // барабан и купол
   mBox(B,B.solid,0xd8ccaa,cx,H+0.4,cz,11.4,0.8,11.4);
@@ -2997,7 +3217,6 @@ function mCircus(B,cx,cz,rng){
   // Поворот на полграни ставит к входу плоскую грань (z=11.75); рёбра уходят на ±1.86 м, за двери 3.0 м.
   push(B.solid,CYL20,0xd2b98a,cx,(y0+top)/2,cz,H20,R,top-y0,R);
   push(B.solid,CYL20,0xcabf9e,cx,top+0.25,cz,H20,R+0.45,0.50,R+0.45);
-  push(B.solid,CYL20,SNOW_TOP,cx,top+0.56,cz,H20,R+0.50,0.12,R+0.50);
   // окна: два яруса по кругу, нормаль по радиусу
   for(let row=0;row<2;row++){
     // v93: 20 окон на ярус — ровно по центрам граней 20-гранника (иначе окна садились на ребро)
@@ -3021,14 +3240,26 @@ function mCircus(B,cx,cz,rng){
     mBox(B,B.solid,0xd8ccaa,cx+xc,11.25,cz+11.4,0.92,0.30,0.92);
   }
   mBox(B,B.solid,0xcabf9e,cx,11.55,cz+11.0,9.8,1.0,2.6);
-  mBox(B,B.solid,SNOW_TOP,cx,12.10,cz+11.0,10.0,0.12,2.8);
-  // пологий купол, фонарь и шпиль
-  push(B.solid,SPH,GCUR,cx,top+0.45,cz,0,R*0.93,5.2,R*0.93);
-  push(B.solid,CYL20,SNOW_TOP,cx,top+0.67,cz,0,R*0.95,0.12,R*0.95);
-  push(B.solid,CYL6,0xd8ccaa,cx,top+6.0,cz,0,1.0,2.2,1.0);
-  push(B.solid,CONE6,GCUR,cx,top+7.9,cz,0,1.2,1.7,1.2);
-  push(B.solid,SPH,GCUR,cx,top+8.9,cz,0,0.36,0.36,0.36);
-  pt(B,cx,top+8.9,cz,GCUR,0.5);
+  // v116: шатёр цирка — полосатый, выше и наряднее
+  {
+    const apexY=top+8.6, rimY=top+0.45, rimR=R*0.95, S=20;
+    const P=[];
+    for(let i=0;i<=S;i++){const a=i/S*TAU;P.push([cx+Math.sin(a)*rimR,rimY,cz+Math.cos(a)*rimR]);}
+    for(let i=0;i<S;i++){
+      const col=(i%2)?0xd83a3a:0xf2e6c8;
+      const col2=(i%5===0)?0xffd45a:col;
+      pushTriW(B,cx,apexY,cz,P[i][0],P[i][1],P[i][2],P[i+1][0],P[i+1][1],P[i+1][2],col2,col2,col2);
+    }
+    // золотой пояс по краю шатра и флажки по нему
+    push(B.solid,CYL20,0xffd45a,cx,rimY+0.02,cz,H20,rimR+0.10,0.16,rimR+0.10);
+    for(let i=0;i<S;i+=2){
+      const a=i/S*TAU;
+      push(B.solid,BOX,pick(FEST,rng),cx+Math.sin(a)*(rimR+0.06),rimY-0.28,cz+Math.cos(a)*(rimR+0.06),a,0.5,0.5,0.06);
+    }
+    push(B.solid,CYL6,0xd8ccaa,cx,apexY+0.6,cz,0,1.0,1.4,1.0);
+  }
+  push(B.solid,CONE6,0xd83a3a,cx,top+10.4,cz,0,1.2,1.9,1.2);
+  push(B.solid,SPH,0xffd45a,cx,top+11.5,cz,0,0.36,0.36,0.36);
   // гирлянда по карнизу круга
   const n=44;
   for(let i=0;i<n;i++){
@@ -3062,7 +3293,6 @@ function mGallery(B,cx,cz,rng){
   for(let i=0;i<3;i++){
     // v83: ярус высотой 0.7 при шаге 1.0 висел на 0.3 м над предыдущим
     mBox(B,B.emi,0xbfe4ff,cx,H+0.9+i*1.0,cz,w-2.2-i*4.4,1.15,d-1.0-i*1.4);
-    mBox(B,B.solid,SNOW_TOP,cx,H+1.44+i*1.0,cz,w-2.4-i*4.4,0.16,d-0.8-i*1.4);
   }
   // витрины первого этажа
   for(let i=0;i<7;i++){
@@ -3101,7 +3331,7 @@ const GRAND_TYPES=[
   {id:'university',name:'Университет', build:mUniversity,top:20.8,bc:0xb99cff},
   {id:'palace',    name:'Дворец',      build:mPalace,    top:38.4,bc:0xffd86a},
   {id:'library',   name:'Библиотека',  build:mLibrary,      top:53.0,bc:0x7effe0},
-  {id:'circus',    name:'Цирк',        build:mCircus,    top:21.0,bc:0xff6a6a},
+  {id:'circus',    name:'Цирк',        build:mCircus,    top:23.6,bc:0xff6a6a},
   {id:'gallery',   name:'Пассаж',      build:mGallery,   top:58.0,bc:0xf0f0ff},
 ];
 // v69: габариты корпуса для деталей: [ширина, глубина, смещение центра по z, высота карниза]
@@ -3144,7 +3374,6 @@ function stage(B,cx,cz,rng){
   push(B.solid,BOX,0x6a4a34,cx,0.5,cz,0,10,1.0,7);
   push(B.solid,BOX,0x8a6a4a,cx,1.05,cz,0,10,0.1,7);
   push(B.solid,BOX,0x4a3a30,cx-4.6,2.6,cz,0,0.6,3.4,7);
-  push(B.emi,BOX,0xffd9a0,cx-4.75,2.8,cz,0,0.15,2.6,5.5);
   push(B.solid,BOX,0x2a2a34,cx-2.4,1.9,cz-3.4,0,1.1,1.9,1.1);
   push(B.solid,BOX,0x2a2a34,cx-2.4,1.9,cz+3.4,0,1.1,1.9,1.1);
   for(const dz of[-3.4,3.4]) push(B.solid,CYL5,0x7a6a5a,cx+4.4,3.1,cz+dz,0,0.16,4.4,0.16);
@@ -3152,7 +3381,6 @@ function stage(B,cx,cz,rng){
   garland(B,cx+4.4,5.1,cz-3.4,cx+4.4,5.1,cz+3.4,0.25,0.5,rng,FEST);
   garland(B,cx-4.4,3.6,cz-3.4,cx+4.4,3.6,cz-3.4,0.2,0.5,rng,FEST);
   garland(B,cx-4.4,3.6,cz+3.4,cx+4.4,3.6,cz+3.4,0.2,0.5,rng,FEST);
-  pt(B,cx+4.4,5.8,cz,0xffe08a,2.2);
   push(B.solid,BOX,0x9a9a94,cx+5.4,0.25,cz,0,2.4,0.5,3);
   anchor(B,cx+4.4,4.6,cz);
   aabb(B,cx-4.6,cz,0.6,3.8);
@@ -3173,7 +3401,7 @@ function stage(B,cx,cz,rng){
   lampPost=gr(lampPost); smallLamp=gr(smallLamp);
   firTree=gr(firTree); decidTree=gr(decidTree); bench=gr(bench); snowman=gr(snowman);
   monument=gr(monument); gazebo=gr(gazebo); tent=gr(tent); candyCane=gr(candyCane);
-  binBox=gr(binBox); archway=gr(archway); parkedCar=gr(parkedCar);
+  archway=gr(archway);
   iceRink=gr(iceRink); slideHill=gr(slideHill); artObject=gr(artObject);
   fountain=gr(fountain); nutcracker=gr(nutcracker); stage=gr(stage);
 })();
@@ -3190,6 +3418,7 @@ function scaleBuilder(TB,cx,cz,y0,kxz,ky){
   for(const g of TB.emi)g.applyMatrix4(M);
   for(const g of TB.pool)g.applyMatrix4(M);
   for(const k in TB.fac)for(const g of TB.fac[k])g.applyMatrix4(M);
+  for(const k in TB.fac1)for(const g of TB.fac1[k])g.applyMatrix4(M);
   for(const k in TB.wtex)for(const g of TB.wtex[k])g.applyMatrix4(M);
   for(const k in TB.gtex)for(const g of TB.gtex[k])g.applyMatrix4(M);
   tr(TB.pp); tr(TB.bk);
@@ -3220,6 +3449,7 @@ function mergeBuilder(B,TB){
   for(const g of TB.emi)B.emi.push(g);
   for(const g of TB.pool)B.pool.push(g);
   for(const k in TB.fac){if(!B.fac[k])B.fac[k]=[];for(const g of TB.fac[k])B.fac[k].push(g);}
+  for(const k in TB.fac1){if(!B.fac1[k])B.fac1[k]=[];for(const g of TB.fac1[k])B.fac1[k].push(g);}
   for(const k in TB.wtex){if(!B.wtex[k])B.wtex[k]=[];for(const g of TB.wtex[k])B.wtex[k].push(g);}
   for(const k in TB.gtex){if(!B.gtex[k])B.gtex[k]=[];for(const g of TB.gtex[k])B.gtex[k].push(g);}
   // v80: pp/bk — по 3 числа на точку, ps/bks — по одному. Здесь оба цикла шли до TB.pp.length
@@ -3384,8 +3614,7 @@ function buildRes(B,ox,oz,rng){
     push(B.solid,BOX,col,ox+sx,h/2,oz+sz,0,w,h,d);
     const rc=pick(ROOF_COLORS,rng);
     push(B.solid,CONE4R,rc,ox+sx,h+0.85,oz+sz,0,w*0.82,1.7,d*0.82);
-    push(B.solid,CONE4R,SNOW_TOP,ox+sx,h+1.45,oz+sz,0,w*0.6,0.8,d*0.6);
-    push(B.solid,BOX,0x8a7a6a,ox+sx+w*0.25,h+1.6,oz+sz-d*0.2,0,0.6,1.2,0.6);
+      push(B.solid,BOX,0x8a7a6a,ox+sx+w*0.25,h+1.6,oz+sz-d*0.2,0,0.6,1.2,0.6);
     // окна и дверь; v41: окна на ВСЕХ 4 сторонах — раньше были только на фасаде (+z),
     // с боков и сзади дом выглядел «без окон».
     // v44: фасадные окна — на основном rng (2 вызова/этаж, как до v41 — поток НЕ сдвинут,
@@ -3518,23 +3747,30 @@ function buildPlaza(B,ox,oz,rng){
   }
   // v69: на площади — каток, ледяная горка, монумент или фонтан
   const cpi=rng2(Math.round(ox/CELL),Math.round(oz/CELL),6969)();
-  if(cpi<0.24) iceRink(B,ox,oz-0.4,9.4,13.0,rng);
+  const isRink=cpi<0.24;
+  // v116: каток занимает весь квартал. v122: размер берётся из CORE — каток 25 × 20 м был
+  // ШИРЕ квартала (CORE = 20): доски и сугробы стояли на тротуаре (SW_MID = 11.5 м от центра),
+  // ровно там, где идёт авторежим и пешеходы, поэтому сквозь них проходили.
+  if(isRink) iceRink(B,ox,oz,CORE,CORE,rng);
   else if(cpi<0.46) slideHill(B,ox,oz+0.6,Math.PI,rng);
   else if(cpi<0.72) monument(B,ox,oz,rng);
   else fountain(B,ox,oz,rng);
-  for(const [qx,qz] of[[-8,-8],[8,-8],[-8,8],[8,8]]){
+  if(!isRink)for(const [qx,qz] of[[-8,-8],[8,-8],[-8,8],[8,8]]){
     firTree(B,ox+qx,oz+qz,rand2(rng,1.1,1.6),rng,true);
     bench(B,ox+qx*0.8,oz+qz*0.8,Math.atan2(-qx,-qz),rng);
   }
   // v48: периметр площади — гирлянда от фонарей к ёлкам и между ёлками (концы на реальных объектах,
   // раньше диагонали висели в воздухе)
-  garland(B,ox,3.9,oz-9,ox+8,3.2,oz-8,0.2,0.6,rng,FEST);
-  garland(B,ox+8,3.2,oz-8,ox+8,3.2,oz+8,0.2,0.6,rng,FEST);
-  garland(B,ox+8,3.2,oz+8,ox,3.9,oz+9,0.2,0.6,rng,FEST);
-  garland(B,ox,3.9,oz+9,ox-8,3.2,oz+8,0.2,0.6,rng,FEST);
-  garland(B,ox-8,3.2,oz+8,ox-8,3.2,oz-8,0.2,0.6,rng,FEST);
-  garland(B,ox-8,3.2,oz-8,ox,3.9,oz-9,0.2,0.6,rng,FEST);
-  lampPost(B,ox,oz-9,rng); lampPost(B,ox,oz+9,rng);
+  if(!isRink){
+    garland(B,ox,3.9,oz-9,ox+8,3.2,oz-8,0.2,0.6,rng,FEST);
+    garland(B,ox+8,3.2,oz-8,ox+8,3.2,oz+8,0.2,0.6,rng,FEST);
+    garland(B,ox+8,3.2,oz+8,ox,3.9,oz+9,0.2,0.6,rng,FEST);
+    garland(B,ox,3.9,oz+9,ox-8,3.2,oz+8,0.2,0.6,rng,FEST);
+    garland(B,ox-8,3.2,oz+8,ox-8,3.2,oz-8,0.2,0.6,rng,FEST);
+    garland(B,ox-8,3.2,oz-8,ox,3.9,oz-9,0.2,0.6,rng,FEST);
+  }
+  const lg=isRink?12.6:9;
+  lampPost(B,ox,oz-lg,rng); lampPost(B,ox,oz+lg,rng);
 }
 // ГРАНД-ПЛОЩАДЬ: монументальное здание, сцена, огромная ёлка, палаточный базар
 function buildGrand(B,ox,oz,ix,iz,rng){
@@ -3637,11 +3873,25 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
   GFOLLOW=1;
   gFlat(B,0x9a98a8,ox,0.14,oz,20,3);
   gFlat(B,0x9a98a8,ox,0.14,oz,3,20);
+  // v114: извилистая тропинка через «мини-лес» + тусклые фонари вдоль неё.
+  // Кусочки идут по синусоиде от юго-западного угла к северо-восточному, поэтому
+  // парк не читается крестом из двух линеек.
+  {
+    const ph=hash2i(ix,iz,7171)%628/100;
+    for(let i=0;i<9;i++){
+      const t=i/8;
+      const px=ox-8+t*16, pz=oz+7.4-Math.sin(t*Math.PI+ph)*5.0;
+      const nx=ox-8+(t+1/8)*16, nz=oz+7.4-Math.sin(Math.min(1,t+1/8)*Math.PI+ph)*5.0;
+      const ang=Math.atan2(nz-pz,nx-px);
+      gFlat(B,0xa8a4b4,(px+nx)/2,0.15,(pz+nz)/2,2.4,2.2,ang);
+      if(i%4===1)smallLamp(B,px+1.6,pz+1.6);
+    }
+  }
   const qx=ix&1, qz=iz&1;
   if(qx===1&&qz===1) gazebo(B,ox,oz,rng);
   else if(qx===0&&qz===0) monument(B,ox,oz,rng);
   else if(qx===1&&qz===0){
-    iceRink(B,ox+2.5,oz+1.5,11.5,8.6,rng); // v69: настоящий каток вместо нарисованного пятна льда
+    iceRink(B,ox+1.6,oz+1.5,16.4,11.5,rng); // v116: парковый каток крупнее; v122: вписан в CORE
   } else {
     for(let i=0;i<3;i++) tent(B,ox-7+i*7,oz-4,rng,1.15,true);
     garland(B,ox-8,4.4,oz+2,ox+8,4.4,oz+2,0.7,0.7,rng,FEST);
@@ -3652,7 +3902,7 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
   for(let i=0;i<n;i++){
     const a=rng()*TAU, rr=3+rng()*4.5;
     const tx=ox+Math.cos(a)*rr, tz=oz+Math.sin(a)*rr;
-    if(qx===1&&qz===0&&Math.hypot(tx-ox-3,tz-oz-2)<6) continue;
+    if(qx===1&&qz===0&&Math.hypot(tx-ox-1.6,tz-oz-1.5)<10.5) continue;   // v116: каток крупнее; v122: сдвинут
     if((qx===1&&qz===1)||(qx===0&&qz===0)){
       if(Math.hypot(tx-ox,tz-oz)<5.5) continue;
     } else if(qx===0&&qz===1){
@@ -3688,6 +3938,233 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// v114: НОВЫЕ ТИПЫ РАЙОНОВ — частный сектор, кварталы 2–5 этажей, высотные дворы
+// ---------------------------------------------------------------------------
+// Раньше все дома ставились «в середине квартала» и не образовывали улиц: город
+// выглядел как выставка отдельных зданий. Здесь застройка ставится ПО КРАЮ
+// квартала, лицом к улице, поэтому дома соседних кварталов образуют сплошные
+// фасады и настоящие дворы между ними. Края квартала принадлежат ячейке с
+// меньшей координатой — так каждый стык строится ровно один раз.
+//
+//   • частный сектор  — отдельные дома с палисадником, забором, гаражом и садом;
+//   • квартал 2–5 эт. — Г-образные ряды с подъездами, балконами, детской площадкой,
+//                       сушилками и лавочками во дворе;
+//   • высотный двор   — башни 10–16 этажей со стеклянными поясами, парковкой,
+//                       газонами и площадкой; между башнями — гирлянды.
+// ═══════════════════════════════════════════════════════════════════════════
+const EDGE_IN=5.0;        // фасад «внутренней» стороны дома от центра квартала, м
+const EDGE_OUT=9.9;       // внешняя сторона дома (до тротуара 0.1 м)
+
+// Один дом с двускатной крышей: используется частным сектором и как «флигель».
+function smallHouse(B,x,z,ry,w,d,fl,rng,col){
+  const H=(fl===2?6.4:3.5);
+  const c=col||pick([0xc4a07a,0xb8785a,0x9ab0a0,0xc4b08a,0x8a9ab4,0xb49a9a],rng);
+  push(B.solid,BOX,c,x,H/2,z,ry,w,H,d);
+  push(B.solid,CONE4R,pick(ROOF_COLORS,rng),x,H+0.85,z,ry,w*0.86,1.7,d*0.86);
+  // v116: снега на крышах нет (по просьбе)
+  push(B.solid,BOX,0x8a7a6a,x+Math.cos(ry)*w*0.26,H+1.6,z-Math.sin(ry)*w*0.26,ry,0.55,1.2,0.55);
+  const wr=mulberry32(hash2i(Math.round(x),Math.round(z),4343));
+  // v116: окна стоят НА фасадах. Раньше все четыре окна были утоплены в середину корпуса
+  // (смещение только по одной оси, вторая — ноль), поэтому дом выглядел глухим.
+  const wy=fl===2?[1.9,5.0]:[1.9];
+  const winCol=()=>wr()<0.7?WARM:0x151b28;
+  for(const yy of wy){
+    // лицевой фасад: три окна
+    for(const o of[-w*0.31,0,w*0.31]){
+      push(B.emi,BOX,winCol(),x+Math.cos(ry)*o+Math.sin(ry)*d/2,yy,z-Math.sin(ry)*o+Math.cos(ry)*d/2,ry,0.86,1.05,0.07);
+    }
+    // дворовый фасад: два окна по сторонам от двери
+    for(const o of[-w*0.31,w*0.31]){
+      push(B.emi,BOX,winCol(),x+Math.cos(ry)*o-Math.sin(ry)*d/2,yy,z-Math.sin(ry)*o-Math.cos(ry)*d/2,ry,0.86,1.05,0.07);
+    }
+    // торцы: по два окна
+    for(const xs of[-1,1])for(const o of[-d*0.25,d*0.25]){
+      push(B.emi,BOX,winCol(),x+Math.cos(ry)*xs*w/2+Math.sin(ry)*o,yy,z-Math.sin(ry)*xs*w/2+Math.cos(ry)*o,ry,0.07,1.05,0.86);
+    }
+  }
+  // дверь и фонарик над ней — со стороны двора (обратная фасаду сторона)
+  const dx=-Math.sin(ry)*d*0.5, dz=-Math.cos(ry)*d*0.5;
+  push(B.solid,BOX,0x4a3222,x+dx,1.1,z+dz,ry,0.9,2.2,0.09);
+  // v116: фонарик над дверью убран — свет только от уличных фонарей
+  // v116: гирлянд на частном доме стало вдвое больше — по карнизу с обеих сторон
+  // и вторая нитка по фасаду под окнами второго этажа
+  for(const zs of[-1,1]){
+    const ax=x-Math.cos(ry)*w/2+Math.sin(ry)*zs*d/2, az=z+Math.sin(ry)*w/2+Math.cos(ry)*zs*d/2;
+    const bx=x+Math.cos(ry)*w/2+Math.sin(ry)*zs*d/2, bz=z-Math.sin(ry)*w/2+Math.cos(ry)*zs*d/2;
+    garland(B,ax,H+0.32,az,bx,H+0.32,bz,0.12,0.60,rng,FEST);
+    garland(B,ax,H-0.30,az,bx,H-0.30,bz,0.10,0.70,rng,FEST);
+  }
+  aabb(B,x,z,w/2+0.2,d/2+0.2);
+}
+
+// v116: детская площадка убрана из города целиком
+
+// Ряд домов вдоль края квартала. axis='x' — дом смотрит на улицу за +x,
+// axis='z' — на улицу за +z. u0,u1 — пределы вдоль края.
+function edgeRow(B,ox,oz,axis,u0,u1,rng,opt){
+  const fl0=opt.fl0,fl1=opt.fl1,shops=!!opt.shops;
+  const n=Math.max(1,Math.round((u1-u0)/opt.step));
+  const st=(u1-u0)/n;
+  for(let i=0;i<n;i++){
+    const uc=u0+st*(i+0.5);
+    const len=st-(opt.gap===undefined?1.3:opt.gap);
+    if(len<3.2)continue;
+    const dep=EDGE_OUT-EDGE_IN;
+    const off=(EDGE_IN+EDGE_OUT)/2;
+    const x=axis==='x'?ox+off:ox+uc, z=axis==='x'?oz+uc:oz+off;
+    const fl=fl0+Math.floor(rng()*(fl1-fl0+1));
+    withGround(x,z,()=>{
+      if(axis==='x')building(B,x,z,dep,len,fl,rng,shops,true);
+      else building(B,x,z,len,dep,fl,rng,shops,true);
+    });
+    // балконы во двор (на внутреннюю сторону дома)
+    if(opt.balcony&&!farMode){
+      const inner=EDGE_IN;
+      for(let f=1;f<fl;f++){
+        for(let b=0;b<3;b++){
+          const t=(b+0.5)/3-0.5;
+          if(rng()<0.25)continue;
+          const by=f*3.0+1.0;
+          if(axis==='x'){
+            const bx=ox+inner-0.55, bz=oz+uc+t*(len*0.8);
+            push(B.solid,BOX,0x8a8a96,bx,by,bz,0,1.1,0.12,1.9);
+            push(B.solid,BOX,0x5a5a68,bx-0.5,by+0.5,bz,0,0.08,1.0,1.9);
+          }else{
+            const bx=ox+uc+t*(len*0.8), bz=oz+inner-0.55;
+            push(B.solid,BOX,0x8a8a96,bx,by,bz,0,1.9,0.12,1.1);
+            push(B.solid,BOX,0x5a5a68,bx,by+0.5,bz-0.5,0,1.9,1.0,0.08);
+          }
+        }
+      }
+    }
+    // подъезд: козырёк, дверь, ступеньки, свет
+    if(opt.entry!==false){
+      const euc=uc+(rng()-0.5)*len*0.4;
+      for(const s of[-1,1]){
+        const eu=euc+s*0.0;
+        const ex=axis==='x'?ox+EDGE_IN-0.1:ox+eu, ez=axis==='x'?oz+eu:oz+EDGE_IN-0.1;
+        const ry=axis==='x'?Math.PI/2:0;
+        pushE(B.solid,BOX,0x6a6a78,ex+(axis==='x'?-0.5:0),2.55,ez+(axis==='x'?0:-0.5),ry,0,0,2.4,0.14,1.5);
+        push(B.emi,BOX,WARM,axis==='x'?ox+EDGE_IN-0.04:ox+eu,1.5,axis==='x'?oz+eu:oz+EDGE_IN-0.04,(axis==='x'?Math.PI/2:0)+(axis==='x'?0:0),axis==='x'?0.06:1.2,2.3,axis==='x'?1.2:0.06);
+        withGround(ex,ez,()=>push(B.solid,BOX,0x9a98a8,ex,0.12,ez,0,axis==='x'?0.9:1.6,0.24,axis==='x'?1.6:0.9));
+        pt(B,ex,2.6,ez,WARM,1.5);
+        anchor(B,ex,2.6,ez);
+        break;   // один подъезд на дом — второй подъезд просто дверь без лестницы
+      }
+    }
+  }
+}
+
+function buildPrivate(B,ox,oz,rng){
+  GFOLLOW=1;
+  // палисадники и заборы по двум «своим» краям квартала (+x и +z)
+  for(const [ax,az] of[[1,0],[0,1]]){
+    const ex=ox+ax*9.9, ez=oz+az*9.9;
+    for(let u=-9.4;u<=3.4;u+=1.9){
+      if(Math.abs(u+3.0)<1.7)continue;      // калитка
+      const fx=ax?ex:ox+u, fz=az?ez:oz+u;
+      withGround(fx,fz,()=>{
+        push(B.solid,BOX,0x7a6a52,fx,0.45,fz,0,ax?0.12:1.9,0.9,ax?1.9:0.12);
+      });
+    }
+    withGround(ax?ex:ox-9.4,az?ez:oz-9.4,()=>{}); // выравнивание GY для забора
+    // v116: гирлянда по забору — двумя нитками от угла до калитки и от калитки до конца
+    for(const [u0,u1] of[[-9.4,-4.7],[-1.3,3.4]]){
+      const f1x=ax?ex:ox+u0, f1z=az?ez:oz+u0, f2x=ax?ex:ox+u1, f2z=az?ez:oz+u1;
+      garland(B,f1x,0.95,f1z,f2x,0.95,f2z,0.12,0.85,rng,FEST);
+    }
+    // дорожка от калитки в сад
+    gFlat(B,0xb0a898,ax?ox+7.6:ox-3.0,0.16,az?oz+7.6:oz-3.0,ax?3.0:1.4,az?1.4:3.0);
+  }
+  // дома: по два на каждый «свой» край, фасадом к улице
+  const houses=[
+    ['x',-6.2,-2.0],['x',-0.4,1.0],
+    ['z',-6.2,-2.0],['z',-0.4,1.0]
+  ];
+  for(const [ax,u] of houses){
+    const fl=rng()<0.4?2:1;
+    const w=rand2(rng,5.4,6.4), d=rand2(rng,4.6,5.6);
+    const x=ax==='x'?ox+7.0:ox+u, z=ax==='x'?oz+u:oz+7.0;
+    const ry=ax==='x'?-Math.PI/2:0;
+    withGround(x,z,()=>smallHouse(B,x,z,ry,w,d,fl,rng));
+    // гараж/сарай в глубине двора
+    if(rng()<0.55){
+      const gx=ax==='x'?ox+2.6:ox+u, gz=ax==='x'?oz+u:oz+2.6;
+      withGround(gx,gz,()=>{
+        push(B.solid,BOX,0x8a8a92,gx,1.1,gz,0,3.2,2.2,2.6);
+        push(B.solid,BOX,0x6a6a72,gx,2.25,gz,0,3.3,0.14,2.7);
+        push(B.solid,BOX,0x4a3222,gx,0.95,gz+1.32,0,1.4,1.9,0.06);   // v116: дверь сарая и окно — сарай больше не «глухой ящик»
+        push(B.emi,BOX,WARM,gx-1.12,1.6,gz+1.33,0,0.45,0.6,0.05);
+        push(B.emi,BOX,WARM,gx+1.61,1.6,gz,0,0.06,0.8,0.9);
+      });
+      aabb(B,gx,gz,1.7,1.4);
+    }
+    // палисадник: ёлочка или яблоня у дома, сугроб
+    if(rng()<0.6){
+      const tx=ax==='x'?ox+8.6:ox+u+3.2, tz=ax==='x'?oz+u-3.2:oz+8.6;
+      withGround(tx,tz,()=>{ if(rng()<0.5)firTree(B,tx,tz,rand2(rng,0.5,0.8),rng,false); else decidTree(B,tx,tz,rand2(rng,0.6,0.9),rng); });
+    }
+  }
+  // внутренний сад: большой сугроб, дерево, лавочка, снеговик
+  if(rng()<0.7)withGround(ox-3.6,oz-3.6,()=>firTree(B,ox-3.6,oz-3.6,rand2(rng,1.0,1.5),rng,rng()<0.5));
+  else withGround(ox-3.6,oz-3.6,()=>decidTree(B,ox-3.6,oz-3.6,rand2(rng,1.0,1.4),rng));
+  if(rng()<0.4)withGround(ox-5.4,oz-1.0,()=>bench(B,ox-5.4,oz-1.0,Math.PI/2,rng));
+  if(rng()<0.35)withGround(ox-1.0,oz-5.4,()=>snowman(B,ox-1.0,oz-5.4,rng));
+  // фонарик у калитки
+  smallLamp(B,ox+8.4,oz+3.9);
+  regSpot(B,ox-3.0,oz-3.0,'yard',2.0,2.0);
+}
+
+function buildApart(B,ox,oz,ix,iz,rng){
+  GFOLLOW=1;
+  // два ряда по «своим» краям квартала: сплошной фасад на улицу
+  edgeRow(B,ox,oz,'x',-9.4,3.2,rng,{step:7.2,gap:1.8,fl0:3,fl1:5,shops:true,balcony:true});
+  edgeRow(B,ox,oz,'z',-9.4,3.2,rng,{step:7.2,gap:1.8,fl0:3,fl1:5,shops:true,balcony:true});
+  // двор: площадка, деревья, лавочки, сушилки, мусорка
+  const cx=ox+0.5, cz=oz+0.5;
+  withGround(cx-3.2,cz+2.4,()=>firTree(B,cx-3.2,cz+2.4,rand2(rng,0.7,1.0),rng,false));
+  if(rng()<0.6)withGround(cx+3.4,cz-3.0,()=>decidTree(B,cx+3.4,cz-3.0,rand2(rng,0.8,1.1),rng));
+  if(rng()<0.5)withGround(cx-2.6,cz-2.2,()=>bench(B,cx-2.6,cz-2.2,0,rng));
+  if(rng()<0.4)withGround(cx-0.4,cz-4.2,()=>bench(B,cx-0.4,cz-4.2,Math.PI/2,rng));
+  // гирлянды через двор — от дома к дому (высота 5 м, концы у фасадов)
+  garland(B,ox+EDGE_IN,5.2,oz-8.0,ox+EDGE_IN,5.2,oz+2.6,0.5,0.7,rng,FEST);
+  garland(B,ox-8.0,5.2,oz+EDGE_IN,ox+2.6,5.2,oz+EDGE_IN,0.5,0.7,rng,FEST);
+  smallLamp(B,ox-4.6,oz+4.6);
+  smallLamp(B,ox+4.6,oz-4.6);
+  regSpot(B,cx+1.5,cz+1.5,'yard',3.0,3.0);
+}
+
+function buildTower(B,ox,oz,ix,iz,rng){
+  GFOLLOW=1;
+  const fl=10+Math.floor(rng()*7);          // 10–16 этажей, 30–48 м
+  const w=rand2(rng,10.5,13.0), d=rand2(rng,10.5,13.0);
+  const x=ox+1.6, z=oz+1.6;
+  withGround(x,z,()=>building(B,x,z,w,d,fl,rng,true,true));   // v116: витрины на первом этаже
+  // стеклянные пояса: три полосы по всему периметру, чуть наружу от стены
+  if(!farMode){
+    for(let k=1;k<=3;k++){
+      const y=k*(fl*3.0)/3.2-0.9;
+      push(B.emi,BOX,0x2a3a52,x,y,z,0,w+0.16,1.5,d+0.16);
+      push(B.emi,BOX,0x7a9ac4,x,y-0.55,z,0,w+0.2,0.18,d+0.2);
+    }
+  }
+  // входная группа: навес, подсветка, пандус
+  withGround(x-w/2-1.2,z,()=>{
+    pushE(B.solid,BOX,0x6a6a78,x-w/2-1.0,3.0,z,Math.PI/2,0,0,3.4,0.16,4.6);
+    push(B.solid,BOX,0x9a98a8,x-w/2-1.6,0.12,z,0,2.2,0.24,4.0);
+  });
+  // v116: фонарики у входа высотки убраны — свет только от уличных фонарей
+  // двор: парковка вдоль южного края, газон, площадка, деревья
+  // v116: припаркованных машин у высоток больше нет — только газон и двор
+  withGround(ox-6.6,oz+6.6,()=>firTree(B,ox-6.6,oz+6.6,rand2(rng,1.0,1.4),rng,rng()<0.6));
+  withGround(ox+6.4,oz-6.6,()=>decidTree(B,ox+6.4,oz-6.6,rand2(rng,1.0,1.4),rng));
+  withGround(ox-6.8,oz-3.6,()=>bench(B,ox-6.8,oz-3.6,-Math.PI/2,rng));
+  smallLamp(B,ox+5.4,oz+3.4);
+  garland(B,ox+w/2,6.0,oz-w/2,ox+EDGE_OUT,4.0,oz-9.0,0.7,0.8,rng,FEST);
+  regSpot(B,x,z+w/2+2.0,'tower',1.6,1.6);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // v113: ПЕРЕУЛКИ — ОДНА СИСТЕМА ВМЕСТО «ЗАПЛАТОК»
 // ---------------------------------------------------------------------------
 // Всё, что ниже, строится по одной модели — и геометрия, и навигация, и машины:
@@ -3695,16 +4172,15 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
 //  1) ПЕРЕУЛОК — ПРОХОД СКВОЗЬ КВАРТАЛ. Закрытый отрезок улицы перестаёт быть
 //     дорогой: на его месте дома, между ними мостовая. Две полосы по сторонам
 //     переулка СЛИВАЮТСЯ в один квартал — дома занимают всё от фасада до кромки
-//     квартала (12 м от оси), поэтому бывший тротуар улицы не «висит» за домами,
-//     а сам переулок получает нормальные тротуары у фасадов.
+//     квартала (12 м от оси), поэтому бывший тротуар улицы не «висит» за домами.
 //
-//  2) СЕЧЕНИЕ ПЕРЕУЛКА одно на всей длине: мостовая 3.4 м · бордюр 0.16 ·
-//     тротуар 1.2 м · фасад. Дома больше не стоят «прямо в брусчатке».
+//  2) СЕЧЕНИЕ ПЕРЕУЛКА одно на всей длине: БРУСЧАТКА ОТ ФАСАДА ДО ФАСАДА (6.12 м).
+//     Под ногами замощена вся ширина переулка, а не полоса-«тропинка» с плиткой по
+//     краям: старые бордюр и тротуар вдоль стен убраны, мостовая входит под фасады.
 //
 //  3) ПЕРЕКРЁСТОК. Если переулок продолжается на другую сторону, перекрёсток
 //     ЗАСТРАИВАЕТСЯ вокруг мостовой, а поперечная улица упирается в него тупиком.
-//     Поэтому нет ни брусчатки «через дорогу», ни «переулок — дорога — переулок»:
-//     переулок непрерывен, а улицы его обрывают.
+//     Поэтому нет брусчатки «через дорогу»: переулок непрерывен, а улицы его обрывают.
 //     Если переулок кончается у живой улицы — мостовая кончается у ЕЁ ТРОТУАРА:
 //     бордюр и тротуар улицы проходят через створ переулка непрерывно.
 //
@@ -3713,19 +4189,52 @@ function buildBigPark(B,ox,oz,ix,iz,rng){
 //
 //  5) Ось переулка — общая кривая линии, но к перекрёсткам она выпрямляется в ось,
 //     поэтому мостовая входит в перекрёсток ровно (без излома и «сдвинутых» стен).
+//
+//  6) ПЕРЕМЫЧКА (v117). Квартал, зажатый между двумя застроенными кварталами
+//     переулка, сам становится переулком (дома + брусчатка), см. alBridge.
+//     Это единственный способ «сшить» два переулка: он даёт переулок с домами,
+//     а не мостовую на дороге.
+//
+//  7) ЗЕБРЫ У ПЕРЕУЛКОВ (v117). Зебра — продолжение тротуара поперечной улицы.
+//     Если этот тротуар отдан переулку (дома до кромки квартала), перехода там
+//     больше нет: он висел прямо перед боковым входом в переулок.
+//  8) МОСТОВАЯ — ОДНА ЛЕНТА (v118). Брусчатка строится непрерывной лентой вдоль
+//     оси: у соседних сечений общие вершины. В v117 это был набор повёрнутых
+//     прямоугольных плит, и на изгибе оси между плитами расходились клинья —
+//     на мостовой оставались узкие полоски без брусчатки.
+//  9) НА ПРОЕЗЖЕЙ ЧАСТИ БРУСЧАТКИ НЕТ ВООБЩЕ (v119). Мостовая существует только
+//     ВНУТРИ переулка и на пятне перекрёстка переулков. Все механизмы, которые
+//     клали брусчатку на дорогу, удалены целиком: alHole (щель на линии переулка),
+//     alSpan (участок между двумя параллельными переулками) и ветка мощения в
+//     buildGroundRoads. Если переулок прерывается (склон, площадь, начало мира),
+//     он КОНЧАЕТСЯ у тротуара поперечной улицы, а проезжая часть остаётся
+//     асфальтом. Переулки сшиваются только перемычкой-кварталом (п. 6).
+//
+// 10) ДВОР-ТУПИК (v120). Отрезок улицы между двумя ПАРАЛЛЕЛЬНЫМИ переулками
+//     (оба торца упираются в занятые переулками перекрёстки) — это двор: выезда
+//     нет, кругом дома. Он мостится брусчаткой на всю проезжую часть, см. alYard.
+//
+// 11) УСТЬЕ У ПЕРЕКРЁСТКА (v120). У занятого переулком перекрёстка мостовая тоже
+//     кончается у тротуара: дома отступают на AL_MOUTH и через створ идут бордюр
+//     и плитка поперечной улицы. Раньше дома стояли на её тротуаре, а мостовая
+//     выходила на плитку.
+//
 // ═══════════════════════════════════════════════════════════════════════════
 const AL_BLOCK=6;           // отрезков в квартале переулка (6 × 44 = 264 м)
 const AL_P=0.17;            // доля кварталов линии, отданных переулку
 const AL_CONT=0.42;         // шанс продолжить цепочку в следующий квартал
 const AL_MAXBLK=10;         // предохранитель длины цепочки
-const AL_LANE=1.70;         // полуширина мостовой (3.4 м)
-const AL_KERB=0.16;         // бордюрный камень вдоль мостовой
-const AL_WALK=1.20;         // тротуар перед домами
+const AL_LANE=3.06;         // v117: полуширина мостовой — брусчатка от фасада до фасада
+const AL_KERB=0.0;          // v117: бордюра вдоль стен больше нет (всё мощение до стены)
+const AL_WALK=0.0;          // v117: тротуарной плитки вдоль стен больше нет
 const AL_FACE=AL_LANE+AL_KERB+AL_WALK;   // 3.06 — линия фасада от оси
+const AL_PAVM=2.0;          // запас мостовой вглубь домов (v118: лента берёт край по участку дома)
 const AL_DEPTH=12.0;        // дом до кромки квартала (бывший тротуар улицы: 9..12)
 const AL_JDEPTH=8.0;        // дом в створе перекрёстка — до кромки бывшей проезжей части
 const AL_MOUTH=4.05;        // отступ фасада от торца у живой улицы (её тротуар 9..12)
 const ALLEY_PAV_T=1.0;      // тайл брусчатки, м
+const AL_SEC=8.4;           // v118: шаг «участка дома» вдоль переулка (как в buildStrip)
+const AL_EDGE=0.28;         // v118: запас ленты мостовой за линию фасада (уходит под дом)
 const ALLEY_KERB=0x9a8a6a;  // бордюрный камень мостовой
 const ALLEY_GARLAND=0x5a6cb4;
 const ALLEY_PT=0xcfe0ff;
@@ -3795,16 +4304,31 @@ function stripBuildable(axis,k,seg){
   }
   return stripGradeOk(axis,k,seg);
 }
+// v117: ПЕРЕМЫЧКА. Квартал, зажатый между двумя застроенными кварталами переулка
+// (соседние блоки этой же линии — переулки с обеих сторон), тоже становится
+// переулком. Из-за этого между двумя переулками не остаётся «участка дороги»:
+// цепочка непрерывна, дома стоят по обе стороны, под ногами брусчатка.
+function alBridge(axis,k,seg){
+  const blk=Math.floor(seg/AL_BLOCK);
+  const a=blk*AL_BLOCK-1, b=(blk+1)*AL_BLOCK;
+  return alPlan(axis,k,a)&&stripBuildable(axis,k,a)
+      && alPlan(axis,k,b)&&stripBuildable(axis,k,b);
+}
 // отрезок застроен (дома вместо проезжей части)
 function roadClosed(axis,k,seg){
   const key=(axis==='x'?'x':'z')+k+','+seg;
   const cv=stripCache.get(key);
   if(cv!==undefined)return cv;
-  const out=alPlan(axis,k,seg)&&stripBuildable(axis,k,seg);
+  const out=(alPlan(axis,k,seg)||alBridge(axis,k,seg))&&stripBuildable(axis,k,seg);
   if(stripCache.size>40000)stripCache.clear();
   stripCache.set(key,out);
   return out;
 }
+// v119: «щель» (alHole) и «проход между параллельными переулками» (alSpan) удалены
+// вместе с AL_GAPMAX — брусчатка на проезжей части не появлялась нигде.
+// v120: вернули ровно один случай, и только для двора-тупика: см. alYard. Это
+// НЕ «щель на линии переулка»: мостится поперечный отрезок улицы, у которого оба
+// торца заняты переулками, то есть сквозного проезда нет вообще.
 // ── перекрёстки ────────────────────────────────────────────────────────────
 // (kz,jx) — точка пересечения линии Z (x=kz*CELL+22) и линии X (z=jx*CELL+22).
 // Переулок ПРОХОДИТ перекрёсток насквозь, если застроены отрезки с обеих сторон.
@@ -3814,19 +4338,32 @@ function alTouchZ(kz,jx){ return roadClosed('z',kz,jx)||roadClosed('z',kz,jx+1);
 function alTouchX(jx,kz){ return roadClosed('x',jx,kz)||roadClosed('x',jx,kz+1); }
 // перекрёсток занят переулком: на нём нет проезжей части, поперечная улица — тупик
 function juncFilled(kz,jx){ return alCrossZ(kz,jx)||alCrossX(jx,kz); }
+// v120: ДВОРОВЫЙ ТУПИК. Отрезок улицы, у которого ОБА торца упираются в перекрёстки,
+// занятые переулками, причём переулками ПОПЕРЁК (между двумя параллельными линиями
+// переулков). Сквозного проезда нет: в створе обоих торцов стоят дома, остаётся
+// только пешеходный проход переулком. Кругом здания — это двор, и его мостят
+// брусчаткой на всю проезжую часть (см. ветку alYard в buildGroundRoads).
+// Мостовой «вдоль линии переулка» (щели) это не возвращает: оба торца должны быть
+// заняты именно поперечными переулками.
+function alYard(axis,k,seg){
+  if(roadClosed(axis,k,seg))return false;                 // сам отрезок — переулок
+  if(axis==='z'?isPedZ(k,seg):isPedX(k,seg))return false; // пешеходную улицу не мостим
+  if(!stripGradeOk(axis,k,seg))return false;              // на склоне — обычный асфальт
+  return axis==='z'
+    ? (alCrossX(seg-1,k)&&alCrossX(seg,k))
+    : (alCrossZ(seg-1,k)&&alCrossZ(seg,k));
+}
 // тип торца отрезка: 'junc' — застроенный перекрёсток, 'ped' — пешеходная зона,
 // 'road' — живая улица (нужен её тротуар поперёк створа)
 function stripEndKind(axis,k,seg,dir){
   const s=seg+(dir>0?0:-1);
   const kz=axis==='z'?k:s, jx=axis==='z'?s:k;
   if(juncFilled(kz,jx))return 'junc';
+  // v118: отдельного торца 'paved' больше нет — створ в мощёный участок улицы
+  // ведёт себя как обычное устье: мостовая кончается у тротуара поперечной улицы
   const ped=axis==='z'?(isPedX(jx,kz)||isPedX(jx,kz+1)):(isPedZ(jx,kz)||isPedZ(jx,kz+1));
   return ped?'ped':'road';
 }
-// v115: у торца отрезка в этом углу открывается УСТЬЕ переулка на живую улицу
-// (stripEndKind==='road' + сам отрезок застроен). Именно перед таким устьем зебра не нужна.
-function alMouthZ(kz,jx){ return roadClosed('z',kz,jx)&&stripEndKind('z',kz,jx,1)==='road'; }
-function alMouthX(jx,kz){ return roadClosed('x',jx,kz)&&stripEndKind('x',jx,kz,1)==='road'; }
 // что в точке: 0 — не переулок, 1 — проход (мостовая/тротуар/устье/перекрёсток),
 // 3 — дом переулка (стена). Одна функция и для геометрии, и для навигации.
 function alleySurf(x,z){
@@ -3885,7 +4422,11 @@ function buildStrip(B,ox,oz,axis,k,seg,rng,ownTread){
   const side=((axis==='z'?ox:oz)-rc)<0?-1:1;
   const W=(v,u)=>axis==='z'?[rc+v,u]:[u,rc+v];
   const eB=stripEndKind(axis,k,seg,-1), eE=stripEndKind(axis,k,seg,1);
-  const uA=u0+(eB==='junc'?0:AL_MOUTH), uB=u1-(eE==='junc'?0:AL_MOUTH);
+  // v120: фасад отступает на AL_MOUTH и у живой улицы, и у занятого переулком
+  // перекрёстка: последние 4 м отрезка — бордюр и тротуар поперечной улицы.
+  // Раньше у перекрёстка дома стояли прямо на её тротуаре, и мостовая переулка
+  // выходила на плитку.
+  const uA=u0+AL_MOUTH, uB=u1-AL_MOUTH;
   const row=[];
   if(uB-uA>3.2){
     const nb=Math.max(1,Math.round((uB-uA)/8.4));
@@ -3913,10 +4454,12 @@ function buildStrip(B,ox,oz,axis,k,seg,rng,ownTread){
     }
   }
   if(ownTread){
-    const tA=u0+(eB==='road'?AL_MOUTH:0), tB=u1-(eE==='road'?AL_MOUTH:0);
-    buildAlleyTread(B,axis,k,tA,tB,rng);
-    if(eB==='road')buildAlleyApron(B,axis,k,u0,1,1,rng);
-    if(eE==='road')buildAlleyApron(B,axis,k,u1,-1,1,rng);
+    const tA=u0+AL_MOUTH, tB=u1-AL_MOUTH;
+    buildAlleyTread(B,axis,k,seg,rng);
+    // v120: устье у занятого перекрёстка устроено так же, как у живой улицы:
+    // бордюр и тротуар идут поперёк створа, брусчатка до них не доходит.
+    if(eB==='road'||eB==='junc')buildAlleyApron(B,axis,k,u0,1,1,rng);
+    if(eE==='road'||eE==='junc')buildAlleyApron(B,axis,k,u1,-1,1,rng);
     if(eB==='ped')buildAlleyApron(B,axis,k,u0,1,2,rng);
     if(eE==='ped')buildAlleyApron(B,axis,k,u1,-1,2,rng);
     // точка интереса — переулок должен быть живым
@@ -3941,23 +4484,102 @@ function buildStrip(B,ox,oz,axis,k,seg,rng,ownTread){
 }
 // Мостовая переулка: брусчатка в мировых координатах (без шва), бордюр и тротуар
 // вдоль фасадов. Плиты идут по кривой оси; к перекрёсткам ось уже прямая (см. alleyBy).
-function buildAlleyTread(B,axis,k,tA,tB,rng){
+// v118: ЛЕНТА МОСТОВОЙ. Раньше мостовая была набором повёрнутых прямоугольных
+// плит длиной ~2 м: на изгибе оси соседние плиты стояли под разными углами (у
+// «колена» у перекрёстка — до 30°), и между ними расходились клинья до 2 м —
+// те самые «прожилки без брусчатки». Теперь это одна поверхность: сечения вдоль
+// оси с ОБЩИМИ вершинами, поэтому щели невозможны в принципе.
+// Край сечения считается по крайним положениям оси на «участке дома»: стена дома
+// выровнена именно по ним (см. buildStrip), поэтому лента всегда доходит до
+// фасада и уходит под дом на AL_EDGE.
+function gTexBand(B,id,axis,rc,pts,y,tile){
+  const N=pts.length;
+  if(N<2)return;
+  if(farMode&&Math.abs(pts[N-1][0]-pts[0][0])<6)return;
+  if(!B.gtex[id])B.gtex[id]=[];
+  const t=tile||1.0;
+  const pos=[],uvs=[],nrm=[],idx=[];
+  const nn=[0,1,0];
+  for(let i=0;i<N;i++){
+    const u=pts[i][0];
+    for(let s=0;s<2;s++){
+      const v=rc+pts[i][1+s];              // край ленты (абсолютный, поперёк полосы)
+      const x=axis==='z'?v:u, z=axis==='z'?u:v;
+      pos.push(x,terrainH(x,z)+y,z);
+      uvs.push(x/t,z/t);                 // uv в метрах — рисунок без шва и сдвига
+      gNorm(x,z,nn); nrm.push(nn[0],nn[1],nn[2]);
+    }
+  }
+  for(let i=0;i+1<N;i++){
+    const a=2*i,b=2*i+1,c2=2*i+2,d=2*i+3;
+    if(axis==='z'){ idx.push(a,d,b,a,c2,d); } else { idx.push(a,b,d,a,d,c2); }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(nrm,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+  g.setIndex(idx);
+  B.gtex[id].push(g);
+}
+function buildAlleyTread(B,axis,k,seg,rng){
   const rc=k*CELL+22;
   const W=(v,u)=>axis==='z'?[rc+v,u]:[u,rc+v];
-  // v114: ОДНА текстура мостовой на ВЕСЬ застроенный отрезок (от фасада до фасада,
-  // 2*AL_FACE поперёк, tA..tB вдоль), а не набор продольных плит — никаких стыков/косяков
-  // на поворотах и границах сегментов. Поворот по оси переулка.
-  if(tB-tA>0.6){
-    const u0=Math.min(tA,tB), u1=Math.max(tA,tB);
-    const c0=alleyC(axis,u0,k), c1=alleyC(axis,u1,k);
-    const ang=axis==='z'?Math.atan2(c1-c0,u1-u0):Math.PI/2-Math.atan2(c1-c0,u1-u0);
-    const p0=W(c0,u0), p1=W(c1,u1);
-    const dx=p1[0]-p0[0], dz=p1[1]-p0[1], len=Math.hypot(dx,dz);
-    gTexRect(B,GT_PAVC,p0[0],p0[1],p0[0]+dx,p0[1]+dz,0.107,true,ALLEY_PAV_T);
-    for(const sg of[-1,1]){
-      const q0=W(c0+sg*AL_FACE,u0), q1=W(c1+sg*AL_FACE,u1);
-      gFlatRect(B,ALLEY_KERB,q0[0],q0[1],q1[0],q1[1],0.109);
+  const u0=seg*CELL-14, u1=seg*CELL+14;
+  const eB=stripEndKind(axis,k,seg,-1), eE=stripEndKind(axis,k,seg,1);
+  const tA=u0+AL_MOUTH, tB=u1-AL_MOUTH;
+  if(u1-u0>1.0){
+    // «Участки дома» — ровно те же, что в buildStrip: стена каждого дома выровнена
+    // по крайним положениям оси на своём участке. Значит и край ленты на участке —
+    // ПРЯМАЯ линия (как и стена), и щели между брусчаткой и фасадом нет нигде.
+    const hA=u0+AL_MOUTH, hB=u1-AL_MOUTH;
+    const secs=[];
+    if(hB-hA>3.2){
+      const nb=Math.max(1,Math.round((hB-hA)/AL_SEC)), st=(hB-hA)/nb;
+      for(let i=0;i<nb;i++){
+        const ua=hA+i*st, ub=hA+(i+1)*st;
+        let cMin=1e9,cMax=-1e9;
+        for(let t=0;t<=4;t++){
+          const c=alleyC(axis,ua+(ub-ua)*t/4,k);
+          if(c<cMin)cMin=c; if(c>cMax)cMax=c;
+        }
+        secs.push([ua,ub,cMin-AL_FACE-AL_EDGE,cMax+AL_FACE+AL_EDGE]);
+      }
     }
+    // без домов (устье, короткий отрезок) — мостовая по ширине фасада вокруг оси
+    const mouth=u=>{const c=alleyC(axis,u,k);return [c-AL_FACE-AL_EDGE,c+AL_FACE+AL_EDGE];};
+    const edges=u=>{
+      if(secs.length){
+        if(u<=secs[0][0]){                       // устье до первого дома: плавный переход
+          const w=mouth(u), t=clamp((hA-u)/Math.max(0.5,hA-u0),0,1);
+          return [w[0]+(secs[0][2]-w[0])*(1-t), w[1]+(secs[0][3]-w[1])*(1-t)];
+        }
+        const L=secs[secs.length-1];
+        if(u>=L[1]){
+          const w=mouth(u), t=clamp((u-hB)/Math.max(0.5,u1-hB),0,1);
+          return [w[0]+(L[2]-w[0])*(1-t), w[1]+(L[3]-w[1])*(1-t)];
+        }
+        for(const s of secs)if(u>=s[0]&&u<=s[1])return [s[2],s[3]];
+      }
+      return mouth(u);
+    };
+    // опорные сечения: сетка ~1 м + обе стороны каждой границы участка (на границе
+    // край ленты «переступает» вместе со стеной дома — без клина и без щели)
+    const us=[u0,u0+0.0005];
+    const N=Math.max(4,Math.ceil((u1-u0)/1.0));
+    for(let i=1;i<N;i++)us.push(u0+(u1-u0)*i/N);
+    for(const s of secs)us.push(s[0]-0.0005,s[0]+0.0005,s[1]-0.0005,s[1]+0.0005);
+    us.push(u1-0.0005,u1);
+    us.sort((a,b)=>a-b);
+    const pts=[];
+    for(const uu of us){
+      const u=clamp(uu,u0,u1);
+      if(pts.length&&u-pts[pts.length-1][0]<1e-5)continue;
+      const e=edges(u);
+      pts.push([u,e[0],e[1]]);
+    }
+    // мостовая идёт от кромки квартала до кромки: у устья её накрывает бордюр и
+    // тротуар поперечной улицы, у перекрёстка — пятно мостовой
+    gTexBand(B,GT_PAVC,axis,rc,pts,0.107,ALLEY_PAV_T);
   }
   // гирлянды поперёк переулка
   let acc=1e9;
@@ -4003,39 +4625,28 @@ function buildAlleyApron(B,axis,k,uEnd,dir,kind,rng){
     r=R(kA,kB,-8,8);       gFlatRect(B,0xe8eef9,r.x0,r.z0,r.x1,r.z1,0.192);
     r=R(kB,kC,-8,8);       gTexRect(B,GT_SW0,r.x0,r.z0,r.x1,r.z1,0.19,true,2.5);
   } else {
-    // v107: пешеходная зона — брусчатка по всей ширине переулка (до фасадов, 2*AL_FACE),
-    // отдельного тротуара вдоль фасадов нет (он и есть мостовая).
+    // пешеходная зона: мостовая доходит до кромки улицы
     let r=R(lo,hi,-AL_FACE,AL_FACE); gTexRect(B,GT_PAVC,r.x0,r.z0,r.x1,r.z1,0.107,true,ALLEY_PAV_T);
     for(const sg of[-1,1]){
-      let q=R(lo,hi,sg*(AL_FACE+AL_KERB),sg*AL_FACE); gFlatRect(B,ALLEY_KERB,q.x0,q.z0,q.x1,q.z1,0.109);
-      // за бордюром до кромки — пешеходное покрытие площади
-      q=R(lo,hi,sg*8,sg*(AL_FACE+AL_KERB)); gFlatRect(B,0x82849a,q.x0,q.z0,q.x1,q.z1,0.10);
+      // за мостовой до кромки — пешеходное покрытие площади
+      let q=R(lo,hi,sg*8,sg*AL_FACE); gFlatRect(B,0x82849a,q.x0,q.z0,q.x1,q.z1,0.10);
     }
   }
 }
 // Перекрёсток, занятый переулком: прямое пятно мостовой (обе ветви), тротуары,
 // четыре угловых дома. Поперечная улица упирается в эти дома — сквозного проезда нет.
-function buildAlleyJunction(B,cx,cz,rng,built){
+function buildAlleyJunction(B,cx,cz,rng){
   const kz=Math.round((cx-22)/CELL), jx=Math.round((cz-22)/CELL);
   if(!juncFilled(kz,jx))return;
-  const swV=GT_SW0+(hash2i(31,kz*13+jx,77)%3);
   const S=8;
-  // v123: не класть мостовую пятаком, если весь чанк уже замощён брусчаткой (4068, built) —
-  // иначе двойной слой брусчатки на одном углу (наложение). На незастроенном чанке
-  // это единственное покрытие перекрёстка переулков — оставляем.
-  if(!built){
-    gTexRect(B,GT_PAVC,cx-AL_FACE,cz-S,cx+AL_FACE,cz+S,0.108,true,ALLEY_PAV_T);
-    for(const sg of[-1,1]){
-      gFlatRect(B,ALLEY_KERB,cx+sg*AL_FACE,cz-S,cx+sg*(AL_FACE+AL_KERB),cz+S,0.110);
-    }
-    // мостовая вдоль X (без центрального квадрата — он уже выложен)
-    for(const sg of[-1,1]){
-      gTexRect(B,GT_PAVC,cx+sg*AL_FACE,cz-AL_FACE,cx+sg*S,cz+AL_FACE,0.108,true,ALLEY_PAV_T);
-      gFlatRect(B,ALLEY_KERB,cx+sg*AL_FACE,cz+sg*AL_FACE,cx+sg*(AL_FACE+AL_KERB),cz+sg*(AL_FACE+AL_KERB),0.11);
-    }
+  // v117: пятно перекрёстка — сплошная брусчатка на всю ширину обеих ветвей
+  // (мостовая вдоль Z)
+  gTexRect(B,GT_PAVC,cx-AL_FACE,cz-S,cx+AL_FACE,cz+S,0.108,true,ALLEY_PAV_T);
+  // мостовая вдоль X (без центрального квадрата — он уже выложен)
+  for(const sg of[-1,1]){
+    gTexRect(B,GT_PAVC,cx+sg*AL_FACE,cz-AL_FACE,cx+sg*S,cz+AL_FACE,0.108,true,ALLEY_PAV_T);
   }
   for(const sx of[-1,1])for(const sz of[-1,1]){
-    gFlatRect(B,ALLEY_KERB,cx+sx*AL_FACE,cz+sz*AL_FACE,cx+sx*(AL_FACE+AL_KERB),cz+sz*(AL_FACE+AL_KERB),0.110);
     // угловой дом: от фасада до кромки перекрёстка (8 м)
     const w=(S-AL_FACE), d=(S-AL_FACE);
     const hx=cx+sx*(AL_FACE+w/2), hz=cz+sz*(AL_FACE+d/2);
@@ -4057,27 +4668,13 @@ function buildAlleyJunction(B,cx,cz,rng,built){
 function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   GFOLLOW=1; // v70: длинные гирлянды между объектами идут по рельефу
   buildTerrainMesh(B,ox,oz); // земля квартала — сетка по горам (под дорогами и тротуарами)
-  // v118 ПОЛНАЯ РЕВИзия покрытия: ОДИН слой на чанк, без «то дорога, то брусчатка».
-  // Раньше поверх двора рисовались 5 светлых заплаток gFlat (0xe6edfa) + ещё один слой
-  // gFlat(0xe8eef9) по периметру — они и давали «местами дорога с инвертированными
-  // цветами» поверх брусчатки. УБРАНО. Правило одно:
-  //   чанк застроен по периметру (city/res) → ВЕСЬ пол чанка (±22) = брусчатка одним
-  //   прямоугольником GT_PAVC (v117 «двор между домами» расширен со ±10 до ±22 — весь
-  //   чанк, не середина), поверх по периметру ТОЛЬКО 4 полосы тротуара swV (ниже).
-  //   Внутри чанка больше НЕТ ни травы buildTerrainMesh-заплаток, ни светлых плоскостей.
-  //   Не застроен (park/plaza/grand/bazaar) → своё покрытие рисует buildPark/buildPlaza/...,
-  //   buildGroundRoads не кладёт поверх них ни асфальт, ни брусчатку.
-  const built = type==='city'||type==='res';
-  if(built){
-    gTexRect(B,GT_PAVC,ox-22,0.07,oz-22,ox+22,oz+22,0.107,true,ALLEY_PAV_T); // весь чанк
-  }
-  const swV=GT_SW0+Math.floor(rng()*3); // вариант тротуарной плитки (только на застроенных)
-  if(built){
-    gTex(B,swV,ox,0.19,oz-SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
-    gTex(B,swV,ox,0.19,oz+SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
-    gTex(B,swV,ox-SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
-    gTex(B,swV,ox+SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
-  }
+  for(let i=0;i<5;i++)
+    gFlat(B,0xe6edfa,ox+rand2(rng,-8,8),0.03,oz+rand2(rng,-8,8),rand2(rng,1,4),rand2(rng,1,4));
+  const swV=GT_SW0+Math.floor(rng()*3); // вариант тротуарной плитки
+  gTex(B,swV,ox,0.19,oz-SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
+  gTex(B,swV,ox,0.19,oz+SW_MID,CORE,SW_W,0,CORE/2.5,SW_W/2.5);
+  gTex(B,swV,ox-SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
+  gTex(B,swV,ox+SW_MID,0.19,oz,SW_W,CORE+2*SW_W,0,SW_W/2.5,(CORE+2*SW_W)/2.5);
   const curbCol=0x93a0b4;
   gFlat(B,curbCol,ox,0.185,oz-CURB_MID,CORE+2*SW_W,CURB_W);
   gFlat(B,curbCol,ox,0.185,oz+CURB_MID,CORE+2*SW_W,CURB_W);
@@ -4085,6 +4682,12 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
   gFlat(B,curbCol,ox+CURB_MID,0.19,oz,CURB_W,CORE+2*SW_W);
   for(const sx of[-1,1])for(const sz of[-1,1])
     gFlat(B,curbCol,ox+sx*CURB_MID,0.19,oz+sz*CURB_MID,CURB_W,CURB_W);
+  gFlat(B,0xe8eef9,ox,0.192,oz-CURB_MID,CORE+2*SW_W,0.4);
+  gFlat(B,0xe8eef9,ox,0.192,oz+CURB_MID,CORE+2*SW_W,0.4);
+  gFlat(B,0xe8eef9,ox-CURB_MID,0.192,oz,CURB_W,CORE+2*SW_W);
+  gFlat(B,0xe8eef9,ox+CURB_MID,0.192,oz,CURB_W,CORE+2*SW_W);
+  for(const sx of[-1,1])for(const sz of[-1,1])
+    gFlat(B,0xe8eef9,ox+sx*CURB_MID,0.192,oz+sz*CURB_MID,0.4,0.4);
   // v113: флаги пешеходных улиц — по тем же линиям и семействам, что и roadClosed.
   // Раньше E/W-полосы смотрели в isPedX, а roadClosed('x') — в isPedX(другая линия):
   // из-за рассинхрона улица считалась «застроенной» и «пешеходной» одновременно,
@@ -4107,15 +4710,12 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     if(cls&&stripGradeOk(axc,kkc,sgc)){
       buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
     } else if(cls){
-      // v123: на застроенном чанке (city/res) и закрытая полоса — это ряд домов с переулком,
-      // асфальта на застроенном чанке НЕТ (правило: низ дорога / середина брусчатка / верх асфальт).
-      // Крутой уклон не повод класть асфальт поверх двора — мостим брусчаткой как ровную полосу (4125).
-      // На НЕзастроенном перекрёстке — оставляем проезжую часть асфальтом (низ).
-      if(built) buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
-      else if(horiz) gTex(B,GT_ROADA,rx,0.06,rz,8,28,dx>0?0:Math.PI,1,1);
+      // v100: застроить нельзя (крутой уклон) — оставляем проезжую часть, но без
+      // пешеходного перехода (устья переулка нет — переход через крутой склон опасен)
+      if(horiz) gTex(B,GT_ROADA,rx,0.06,rz,8,28,dx>0?0:Math.PI,1,1);
       else gTex(B,GT_ROADB,rx,0.06,rz,8,28,dz>0?-Math.PI/2:Math.PI/2,1,1);
     } else if(ped){
-      if(!built)gFlat(B,0x82849a,rx,0.10,rz,horiz?8:28,horiz?28:8);
+      gFlat(B,0x82849a,rx,0.10,rz,horiz?8:28,horiz?28:8);
       for(const p2 of(horiz?[[0,-7],[0,7]]:[[-7,0],[7,0]])){
         withGround(rx+p2[0],rz+p2[1],()=>{
           push(B.solid,BOX,0x6a5a44,rx+p2[0],0.35,rz+p2[1],0,1.4,0.7,1.4);
@@ -4130,6 +4730,15 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
       // (Крутой отрезок сюда не попадает — он обработан выше как асфальт.)
       // Покрытие и убранство переулка ставит «нижняя» ячейка пары, чтобы не было дублей.
       buildStrip(B,ox,oz,axc,kkc,sgc,rng,horiz?(dx>0):(dz>0));
+    } else if(alYard(axc,kkc,sgc)){
+      // v120: дворовый тупик между двумя параллельными переулками. Брусчатка на всю
+      // проезжую часть (16 м, от бордюра до бордюра) — асфальт и разметка под ней.
+      // Мостит «владелец» полосы, чтобы не было двух наложенных слоёв.
+      if(horiz?(dx>0):(dz>0)){
+        const rcy=kkc*CELL+22, uu0=sgc*CELL-14, uu1=sgc*CELL+14;
+        if(axc==='z') gTexRect(B,GT_PAVC,rcy-8,uu0,rcy+8,uu1,0.107,true,ALLEY_PAV_T);
+        else          gTexRect(B,GT_PAVC,uu0,rcy-8,uu1,rcy+8,0.107,true,ALLEY_PAV_T);
+      }
     } else {
       // дорога — текстурная полоса 8×28 м с запечённым пунктиром осевой у внешнего края
       // (ось дороги на границе ячеек: у E/W край +x/-x, у N/S — поворот плоскости ±90°)
@@ -4146,43 +4755,35 @@ function buildGroundRoads(B,ox,oz,ix,iz,rng,type){
     const lx=sx>0?ix:ix-1, lz=sz>0?iz:iz-1;
     if(juncFilled(lx,lz))continue;   // v113: пятно занято переулком (мостовая + дома)
     if(px&&pz){ gFlat(B,0x82849a,cx,0.10,cz,8,8); continue; }
-    // Угол перекрёстка: асфальт (низ дороги), кроме случая «оба устья сходятся» —
-    // там мощёный «пятак» между переулками (брусчатка, не асфальт поверх неё).
-    // На застроенном чанке брусчатка двора (4068) лежит ПОД углом; асфальт угла —
-    // отдельный проезжий слой (низ), не наложение на брусчатку.
-    if(alTouchZ(iz,ix)&&alTouchX(ix,iz)){ gTexRect(B,GT_PAVC,cx-4,0.062,cz-4,cx+4,cz+4,0.107,true,ALLEY_PAV_T); continue; }
+    // v118: перекрёстки на входе и выходе мощёного участка остаются асфальтом —
+    // брусчатка больше не расползается на проезжую часть поперечных улиц.
     gTex(B,GT_ASPHC,cx,0.062,cz,8,8,0,1,1);
   }
   // v110: перекрёсток двух переулков — мощёный «пятак» с фонарём
   // (рисует ровно одна ячейка — та, для которой это +x/+z угол)
-  buildAlleyJunction(B,ox+22,oz+22,rng,built);
-  // v118 ПОЛНАЯ РЕВИзия зебр: рисовать ТОЛЬКО на конкретной проезжей полосе, и
-  // НЕ рисовать на полосе, которая является устьем/заходом переулка (боковым или
-  // главным). Раньше guard смотрел центр перекрёстка (roadClosed('z',ix,iz)) и
-  // alTouchZ(iz,ix) — но боковой заход переулка лежит на СОСЕДНЕЙ полосе (kz=iz±1),
-  // поэтому зебра на дороге перед боковым заходом оставалась. Теперь:
-  //   zrOK = полоса, которую пересекает зебра ('z', iz, ix), — настоящая дорога
-  //          (isRoadSeg) И не устье ни с одной из двух сторон (alTouchZ по обеим kz)
-  //          И не пешеходный участок (pedZp/pedZm уже в !pedZp).
-  //   Если хоть одна сторона этой полосы — устье переулка (roadClosed у торца),
-  //   зебра не рисуется: там заход в переулок/двор, перехода быть не должно.
-  // Кажду полосу обслуживает одна ячейка (N/E), соседние достраивают S/W — без дублей.
-  const zrDrv = isRoadSeg('z',iz,ix) && !alTouchZ(iz,ix) && !alTouchZ(iz-1,ix) && !alMouthZ(iz,ix);
-  if(!pedZp&&zrDrv){
-    gTex(B,GT_ZEB,ox-11.5,0.095,oz+22,3,16,0,1,1);
-    gTex(B,GT_ZEB,ox+11.5,0.095,oz+22,3,16,0,1,1);
+  buildAlleyJunction(B,ox+22,oz+22,rng);
+  // Пешеходные переходы (зебры) — по линиям тротуаров через дорожные полосы, у перекрёстков:
+  // именно здесь авторежим и пешеходы пересекают дороги (линии x/z=44k±11.5).
+  // Каждую полосу обслуживает одна ячейка (N и E), соседние достраивают S и W — без дублей.
+  // v114: зебру кладём только на ровном перекрёстке. На уклоне (переход террасы)
+  // полоса из 16 м асфальта с разметкой «висела» бы над ступенькой рельефа.
+  const flatZ=Math.abs(terrainH(ox-11.5,oz+22-8)-terrainH(ox-11.5,oz+22+8))<0.35
+            &&Math.abs(terrainH(ox+11.5,oz+22-8)-terrainH(ox+11.5,oz+22+8))<0.35;
+  const flatX=Math.abs(terrainH(ox+22-8,oz-11.5)-terrainH(ox+22+8,oz-11.5))<0.35
+            &&Math.abs(terrainH(ox+22-8,oz+11.5)-terrainH(ox+22+8,oz+11.5))<0.35;
+  // v117: зебра — это продолжение тротуара поперечной улицы. Если этот тротуар
+  // отдан переулку (дома стоят до кромки квартала), перехода быть не может: он
+  // ложился прямо перед боковым входом в переулок, где ходить уже некуда.
+  if(!pedZp&&!roadClosed('x',iz,ix)&&flatZ){ // v95: через застроенный отрезок перехода нет
+    if(!alTouchZ(ix-1,iz))gTex(B,GT_ZEB,ox-11.5,0.095,oz+22,3,16,0,1,1);
+    if(!alTouchZ(ix,iz))  gTex(B,GT_ZEB,ox+11.5,0.095,oz+22,3,16,0,1,1);
   }
-  const xrDrv = isRoadSeg('x',ix,iz) && !alTouchX(ix,iz) && !alTouchX(ix-1,iz) && !alMouthX(ix,iz);
-  if(!pedXp&&xrDrv){
-    gTex(B,GT_ZEB,ox+22,0.095,oz-11.5,3,16,Math.PI/2,1,1);
-    gTex(B,GT_ZEB,ox+22,0.095,oz+11.5,3,16,Math.PI/2,1,1);
+  if(!pedXp&&!roadClosed('z',ix,iz)&&flatX){
+    if(!alTouchX(iz-1,ix))gTex(B,GT_ZEB,ox+22,0.095,oz-11.5,3,16,Math.PI/2,1,1);
+    if(!alTouchX(iz,ix))  gTex(B,GT_ZEB,ox+22,0.095,oz+11.5,3,16,Math.PI/2,1,1);
   }
   for(const [lx,lz] of[[-13.5,-13.5],[13.5,-13.5],[-13.5,13.5],[13.5,13.5]])
-    // v114: фонарь не ставить на угол, занятый угловым ДОМОМ переулка (buildAlleyJunction
-    // уже ставит дом в этот же угол — фонарь впечатывался в стену). Перекрёсток занят
-    // переулком ⇒ углы отданы домам, фонарь там не нужен.
-    if(!juncFilled(Math.round((ox+lx-22)/CELL),Math.round((oz+lz-22)/CELL)))
-      withGround(ox+lx,oz+lz,()=>lampPost(B,ox+lx,oz+lz,rng));
+    withGround(ox+lx,oz+lz,()=>lampPost(B,ox+lx,oz+lz,rng));
   // v48: симметричные гирлянды. Кольцо из 4 сторон вокруг ОДНОГО перекрёстка на ячейку
   // (СВ-угол; каждое пересечение принадлежит ровно одной ячейке — дублей нет): у каждого
   // перекрёстка ровно по одной гирлянде на каждую из 4 сторон (раньше 2 с одной, 0 с противоположной).
@@ -4391,10 +4992,9 @@ function slopeHouse(B,ox,oz,rng,ix,iz){
       push(B.solid,BOX,col,cx,H/2,cz,0,wx,H,wz);
     }else{
       pushFacadeBox(B,fv,B.wtex,cx,3,cz,wx,6,wz,3.0);              // глухие два этажа
-      pushFacadeBox(B,fv,B.fac,cx,6+(H-6)/2,cz,wx,H-6,wz,FACADE_TILE_H); // окна выше
+      pushFacadeRows(B,fv,cx,cz,wx,wz,6,(H-6)/FLOOR_H);             // окна выше — целыми этажами (v124)
     }
     push(B.solid,BOX,col,cx,H+0.18,cz,0,wx+0.4,0.5,wz+0.4);
-    push(B.solid,BOX,SNOW_TOP,cx,H+0.5,cz,0,wx+0.25,0.14,wz+0.25);
     const nx=faceX?side:0, nz=faceX?0:side;
     const px=faceX?cx+nx*(wx/2+0.03):cx;         // плоскость фасада, обращённого к улице
     const pz=faceX?cz:cz+nz*(wz/2+0.03);
@@ -4436,12 +5036,87 @@ function slopeHouse(B,ox,oz,rng,ix,iz){
     aabb(B,cx,cz,wx/2+0.1,wz/2+0.1);
   });
 }
+// ═══════════════════════════════════════════════════════════════════════════
+// v114: ЛЕСТНИЦЫ ЧЕРЕЗ СКЛОН + ДОМА НА СКЛОНАХ
+// ---------------------------------------------------------------------------
+// Эскарп между террасами — не глухая стена: через него идёт каменная лестница
+// от нижней улицы к верхней. Она проходима (навигация видит её как дорожку),
+// поэтому пешеходы реально ходят по ступеням, а не обходят квартал кругом.
+// Ступени кладутся по уровню (не по наклону), сверху — снег, по бокам — перила.
+// ═══════════════════════════════════════════════════════════════════════════
+const STAIR_HW=1.75;          // полуширина лестницы (проход 3.5 м)
+const STAIR_SPAN=9.4;         // от центра квартала до края лестницы
+// План лестницы квартала: вдоль какой оси идут ступени и с какой стороны низ.
+// Возвращает null, если квартал не на эскарпе.
+function stairPlan(ix,iz){
+  if(!cellSloped(ix,iz))return null;
+  const d=cellSlopeDir(ix,iz);
+  if(!d)return null;
+  const horiz=Math.abs(d[0])>=Math.abs(d[1]);
+  // d — направление ВНИЗ; низ лестницы там, куда показывает d
+  return {horiz,down:horiz?(d[0]>0?1:-1):(d[1]>0?1:-1),grade:d[2]};
+}
+function stairLane(x,z){
+  const ix=Math.round(x/CELL), iz=Math.round(z/CELL);
+  const p=stairPlan(ix,iz);
+  if(!p)return false;
+  const ox=ix*CELL, oz=iz*CELL;
+  if(p.horiz)return Math.abs(z-oz)<=STAIR_HW&&Math.abs(x-ox)<=STAIR_SPAN+0.4;
+  return Math.abs(x-ox)<=STAIR_HW&&Math.abs(z-oz)<=STAIR_SPAN+0.4;
+}
+function stoneStairs(B,ox,oz,ix,iz,rng){
+  const p=stairPlan(ix,iz);
+  if(!p)return false;
+  const W=(u,v)=>p.horiz?[ox+u,oz+v]:[ox+v,oz+u];
+  const lo=-STAIR_SPAN, hi=STAIR_SPAN;
+  const endLow=W(p.down>0?hi:lo,0), endHigh=W(p.down>0?lo:hi,0);
+  const hLow=terrainH(endLow[0],endLow[1]), hHigh=terrainH(endHigh[0],endHigh[1]);
+  const dh=hHigh-hLow;
+  if(dh<0.9)return false;
+  const steps=clamp(Math.round(dh/0.235),4,30);
+  const run=(hi-lo)/steps;
+  const ry=p.horiz?0:Math.PI/2;
+  for(let i=0;i<steps;i++){
+    // ступень с низкой стороны: i=0 — самая нижняя
+    const u0=lo+run*i, uc=u0+run/2;
+    const lvl=hLow+dh*(i+1)/steps;            // уровень полки ступени
+    const c=W(p.down>0?hi-uc:uc+0, 0);
+    const g=terrainH(c[0],c[1]);
+    const top=Math.max(lvl,g+0.05);
+    const th=Math.max(0.3,top-g+0.55);
+    push(B.solid,BOX,0x9a9aa6,c[0],top-th/2,c[1],ry,2*STAIR_HW,th,run+0.04);
+    push(B.solid,BOX,SNOW_TOP,c[0],top+0.035,c[1],ry,2*STAIR_HW-0.14,0.07,run*0.72);
+  }
+  // перила: столбики по краям и наклонный поручень
+  const rails=[-1,1];
+  const rl=[];
+  for(const sg of rails){
+    let prev=null;
+    for(let i=0;i<=6;i++){
+      const u=lo+(hi-lo)*i/6;
+      const q=W(u,sg*(STAIR_HW-0.12));
+      const y=terrainH(q[0],q[1]);
+      push(B.solid,CYL5,0x5a5a66,q[0],y+0.55,q[1],0,0.07,1.1,0.07);
+      const top=[q[0],y+1.1,q[1]];
+      if(prev)pushE(B.solid,BOX,0x5a5a66,(prev[0]+top[0])/2,(prev[1]+top[1])/2,(prev[2]+top[2])/2,
+        ry,0,0,0.09,0.09,Math.hypot(top[0]-prev[0],top[2]-prev[2])+0.1);
+      prev=top;
+    }
+  }
+  // фонари на обоих концах — лестница читается в темноте
+  smallLamp(B,endLow[0]+(p.horiz?0:STAIR_HW+0.7),endLow[1]+(p.horiz?STAIR_HW+0.7:0));
+  smallLamp(B,endHigh[0]+(p.horiz?0:STAIR_HW+0.7),endHigh[1]+(p.horiz?STAIR_HW+0.7:0));
+  regSpot(B,ox,oz,'stairs',2,2);
+  return true;
+}
 function buildSlope(B,ox,oz,ix,iz,rng){
   const dn=cellSlopeDir(ix,iz);
   const v=hash2i(ix,iz,1313)%100;
   const gr=cellGrade(ix,iz);
+  // v114: на каждом эскарпе — лестница, по которой можно пройти сквозь квартал
+  const stair=stoneStairs(B,ox,oz,ix,iz,rng);
   // v73: на пологих склонах иногда стоит дом; на крутых (gr>=0.12) зданий нет вообще
-  if(dn&&gr<0.12&&v<26){ slopeHouse(B,ox,oz,rng,ix,iz); return; }
+  if(dn&&gr<0.12&&v<40){ slopeHouse(B,ox,oz,rng,ix,iz); return; }
   if(!dn||gr<0.05||v<55)slopeField(B,ox,oz,rng);
   else if(v<72)slopeSki(B,ox,oz,rng,dn);
   else if(v<88)slopeSled(B,ox,oz,rng,dn);
@@ -4520,7 +5195,9 @@ function buildFarLights(ix,iz){
     buildGroundRoads(B,ox,oz,ix,iz,rng,type);
     if(cellSloped(ix,iz))buildSlope(B,ox,oz,ix,iz,rng);
     else if(type==='city')buildCity(B,ox,oz,rng);
-    else if(type==='res')buildRes(B,ox,oz,rng);
+    else if(type==='res')buildPrivate(B,ox,oz,rng);
+    else if(type==='apart')buildApart(B,ox,oz,ix,iz,rng);
+    else if(type==='tower')buildTower(B,ox,oz,ix,iz,rng);
     else if(type==='park')buildPark(B,ox,oz,rng);
     else if(type==='bazaar')buildBazaar(B,ox,oz,rng);
     else if(type==='plaza')buildPlaza(B,ox,oz,rng);
@@ -4612,7 +5289,9 @@ function buildChunk(ix,iz){
   const sloped=cellSloped(ix,iz); // v72: на склоне — только горные объекты или пустое поле
   if(sloped)buildSlope(B,ox,oz,ix,iz,rng);
   else if(type==='city')buildCity(B,ox,oz,rng);
-  else if(type==='res')buildRes(B,ox,oz,rng);
+  else if(type==='res')buildPrivate(B,ox,oz,rng);
+  else if(type==='apart')buildApart(B,ox,oz,ix,iz,rng);
+  else if(type==='tower')buildTower(B,ox,oz,ix,iz,rng);
   else if(type==='park')buildPark(B,ox,oz,rng);
   else if(type==='bazaar')buildBazaar(B,ox,oz,rng);
   else if(type==='plaza')buildPlaza(B,ox,oz,rng);
@@ -4626,6 +5305,7 @@ function buildChunk(ix,iz){
   const addStatic=(g,mat)=>{const m=new THREE.Mesh(g,mat);m.matrixAutoUpdate=false;m.updateMatrix();chunkGroup.add(m);entry.meshes.push(m);return m;};
   if(B.solid.length)addStatic(mergeGeos(B.solid),MAT_SOLID);
   for(const fv in B.fac){if(B.fac[fv].length)addStatic(mergeGeos(B.fac[fv]),FACADE_MATS[+fv]);}
+  for(const fv in B.fac1){if(B.fac1[fv].length)addStatic(mergeGeos(B.fac1[fv]),FACADE_ONE_MATS[+fv]);}
   for(const fv in B.wtex){if(B.wtex[fv].length)addStatic(mergeGeos(B.wtex[fv]),FACADE_WALL_MATS[+fv]);}
   for(const gid in B.gtex){if(B.gtex[gid].length)addStatic(mergeGeos(B.gtex[gid]),GT_MATS[+gid]);}
   if(B.emi.length)addStatic(mergeGeos(B.emi),MAT_EMISSIVE);
@@ -4659,6 +5339,7 @@ function disposeChunk(key){
   for(const m of e.meshes){chunkGroup.remove(m);m.geometry.dispose();}
   for(const a of e.aabbs)obstRemove(a);
   {const kk=key.split(',');const cx=+kk[0]*CELL,cz=+kk[1]*CELL;navInvalidateRect(cx-24,cz-24,cx+24,cz+24);}
+  rinkDrop(key);      // v123: каток этого квартала снесён вместе с чанком
   chunks.delete(key);
 }
 function updateChunks(px,pz,budget){
@@ -4981,6 +5662,8 @@ function navSurface(x,z){
   if(lat>=10&&lat<=13.9)return 1;
   // внутренняя пешеходная часть квартала: парк, площадь, базар, grand
   if(lat<10){
+    // v114: каменная лестница через эскарп — проходимый сквозной проход квартала
+    if(stairLane(x,z))return 1;
     const t=cellType(Math.round(x/CELL),Math.round(z/CELL));
     return PED_ZONE_CELLS.indexOf(t)>=0?1:0;
   }
@@ -4994,6 +5677,12 @@ function navSurface(x,z){
   if(rz<=13.9&&isPedZ(kz,Math.round(x/CELL)))return 1;
   return 1;
 }
+// v121: 3 — «стена» (дом вдоль переулка). Проходимы только 1 и 2. Раньше все проверки
+// движения смотрели navSurface>0, поэтому дом переулка считался тротуаром: пешеходы
+// заходили в стену, а сглаживание пути резало угол прямо сквозь дом.
+const NAV_WALK_S=s=>s===1||s===2;
+function navWalk(x,z){return NAV_WALK_S(navSurface(x,z));}
+function navWalkCell(gx,gz){const c=navCellType(gx,gz);return c===1||c===2;}
 // v110: проходимость переулков и их устьев — в stripWalk (переходов через улицу нет).
 // препятствие с запасом под радиус пешехода
 function navBlocked(x,z,m){
@@ -5023,9 +5712,6 @@ function navCellType(gx,gz){
     }
   }
   const v=(s&&!navBlocked(px2,pz2,0.34))?s:0;
-  // v116: угловой дом переулка/двора (juncFilled) — стена для A*, иначе пешеходы
-  // прокладывают маршрут «в дом» на входе в такой участок (перекрёсток, где дом занял угол).
-  if(v===1&&juncFilled(Math.round(x/CELL),Math.round(z/CELL)))return 3;
   if(v===1&&roadStripAt(x,z))return 3; // v104: застроенная полоса вне устья/мостика — стена для A*
   if(navCache.size>120000)navCache.clear();
   navCache.set(key,v);
@@ -5060,14 +5746,14 @@ function navBuild(){
 }
 function navSnap(x,z,maxR){
   const gx=Math.floor(x/NAV_S),gz=Math.floor(z/NAV_S);
-  if(navCellType(gx,gz))return[gx,gz];
+  if(navWalkCell(gx,gz))return[gx,gz];
   const rmax=Math.max(1,Math.ceil(maxR/NAV_S));
   for(let r=1;r<=rmax;r++){
     let best=null,bd=1e9;
     for(let dx=-r;dx<=r;dx++)for(let dz=-r;dz<=r;dz++){
       if(Math.max(Math.abs(dx),Math.abs(dz))!==r)continue;
       const cx=gx+dx,cz=gz+dz;
-      if(!navCellType(cx,cz))continue;
+      if(!navWalkCell(cx,cz))continue;
       const wx=(cx+0.5)*NAV_S-x,wz=(cz+0.5)*NAV_S-z,d=wx*wx+wz*wz;
       if(d<bd){bd=d;best=[cx,cz];}
     }
@@ -5077,14 +5763,14 @@ function navSnap(x,z,maxR){
 }
 function navNearestFree(x,z,maxR){
   const gx=Math.floor(x/NAV_S),gz=Math.floor(z/NAV_S);
-  if(navCellType(gx,gz))return{x:(gx+0.5)*NAV_S,z:(gz+0.5)*NAV_S};
+  if(navWalkCell(gx,gz))return{x:(gx+0.5)*NAV_S,z:(gz+0.5)*NAV_S};
   const rmax=Math.max(1,Math.ceil(maxR/NAV_S));
   for(let r=1;r<=rmax;r++){
     let best=null,bd=1e9;
     for(let dx=-r;dx<=r;dx++)for(let dz=-r;dz<=r;dz++){
       if(Math.max(Math.abs(dx),Math.abs(dz))!==r)continue;
       const cx=gx+dx,cz=gz+dz;
-      if(!navCellType(cx,cz))continue;
+      if(!navWalkCell(cx,cz))continue;
       const wx=(cx+0.5)*NAV_S-x,wz=(cz+0.5)*NAV_S-z,d=wx*wx+wz*wz;
       if(d<bd){bd=d;best={x:(cx+0.5)*NAV_S,z:(cz+0.5)*NAV_S};}
     }
@@ -5128,10 +5814,12 @@ function navOct(a,b){
 }
 function navLos(x1,z1,x2,z2){
   const dx=x2-x1,dz=z2-z1;
-  const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/0.5));
+  const d=Math.hypot(dx,dz);
+  const n=Math.max(1,Math.ceil(d/0.3));
+  if(!navWalk(x1+dx/n,z1+dz/n))return false;
   for(let i=1;i<=n;i++){
     const t=i/n,x=x1+dx*t,z=z1+dz*t;
-    if(!navSurface(x,z))return false;
+    if(!navWalk(x,z))return false;
     if(navBlocked(x,z,0.28))return false;
   }
   return true;
@@ -5190,16 +5878,18 @@ function navFindPath(sx,sz,tx,tz,opt){
       // Маршрут поэтому обходит и стоящих, и тех, кто будет здесь через пару секунд
       const oc=rsCostAt(ni,(navG[cur])*NAV_S/pSpd+0.3,pSelf);
       if(oc>0)step+=oc>=2?2.0:0.9;
-      // v116: плотность людей больше НЕ штрафуется — группа пешеходов не должна запирать
-      // ни перекрёсток, ни переулок (раньше 2.4/2.2 делали клетку с 2-3 людьми непроходимой,
-      // A* возвращал no-path, navPump ставил stand — и вся группа вставала намертво).
-      // Расходимость гарантируется боковым шагом в pedAI, а не штрафом в A*.
+      // v66: плотность людей. Кучу из трёх и больше маршрут старается обойти,
+      // а не протолкнуться через неё (себя при этом не считаем)
       if(crowdLayer){
         let cw=crowdLayer[ni];
         if(cw>1){
           const wx2=(nx+0.5)*NAV_S,wz2=(nz+0.5)*NAV_S;
           const qx=wx2-sx,qz=wz2-sz;
           if(qx*qx+qz*qz<=CROWD_R*CROWD_R)cw--;
+          if(cw>1){
+            step+=Math.min(2.4,(cw-1)*0.6);
+            if(cw>=PED_CROWD_MAX)step+=2.2;
+          }
         }
       }
       const ng=navG[cur]+step;
@@ -5234,24 +5924,24 @@ function navFindPath(sx,sz,tx,tz,opt){
 }
 // ближайшая ТОЧКА (не центр клетки), где реально можно стоять
 function navSurfacePoint(x,z,maxR){
-  if(navSurface(x,z)>0&&!navBlocked(x,z,0.30))return{x:x,z:z};
+  if(navWalk(x,z)&&!navBlocked(x,z,0.30))return{x:x,z:z};
   for(let r=0.25;r<=maxR+1e-6;r+=0.25){
     for(let a=0;a<8;a++){
       const ang=a*Math.PI/4;
       const xx=x+Math.cos(ang)*r, zz=z+Math.sin(ang)*r;
-      if(navSurface(xx,zz)>0&&!navBlocked(xx,zz,0.30))return{x:xx,z:zz};
+      if(navWalk(xx,zz)&&!navBlocked(xx,zz,0.30))return{x:xx,z:zz};
     }
   }
   return null;
 }
 // опорная точка клетки: именно туда можно реально встать (центр клетки у кромки может быть уже вне поверхности)
 function navCellAnchor(gx,gz){
-  if(!navCellType(gx,gz))return null;
+  if(!navWalkCell(gx,gz))return null;
   const x=(gx+0.5)*NAV_S,z=(gz+0.5)*NAV_S;
-  if(navSurface(x,z)>0&&!navBlocked(x,z,0.30))return{x:x,z:z};
+  if(navWalk(x,z)&&!navBlocked(x,z,0.30))return{x:x,z:z};
   for(let i=0;i<NAV_SAMPLES.length;i++){
     const xx=x+NAV_SAMPLES[i][0],zz=z+NAV_SAMPLES[i][1];
-    if(navSurface(xx,zz)>0&&!navBlocked(xx,zz,0.30))return{x:xx,z:zz};
+    if(navWalk(xx,zz)&&!navBlocked(xx,zz,0.30))return{x:xx,z:zz};
   }
   return null;
 }
@@ -5379,21 +6069,43 @@ function pedAhead(p,vx,vz,dist){
 // v66: плюс не вливаемся в кучу: если в новой точке рядом (1.2 м) уже трое и больше,
 // а сейчас рядом меньше — стоим, пока куча не рассосётся или маршрут не перестроится
 const PED_NEAR2=1.44;   // «рядом» — 1.2 м
+// v114: шаг запрещён только при реальном наложении тел (0.30 м) или если шаг СБЛИЖАЕТ
+// с человеком, с которым уже вплотную. Раньше запрет срабатывал на 0.42 м и «толпой»
+// (3 человека рядом) — пешеходы вставали и ждали друг друга, отсюда пробки на тротуаре.
 function pedStepFree(p,nx,nz){
-  let nearNew=0,nearCur=0;
   for(const q of peds){
     if(q===p||q.dead)continue;
     const dx=q.px-nx,dz=q.pz-nz,d2=dx*dx+dz*dz;
-    if(d2<0.176){
+    if(d2<0.09)return false;
+    if(d2<0.36){
       const ox=q.px-p.px,oz=q.pz-p.pz;
       if(d2<ox*ox+oz*oz)return false;
     }
-    if(d2<PED_NEAR2)nearNew++;
-    const cx=q.px-p.px,cz=q.pz-p.pz;
-    if(cx*cx+cz*cz<PED_NEAR2)nearCur++;
   }
-  if(nearNew>=PED_CROWD_MAX&&nearNew>nearCur)return false;
   return true;
+}
+// v114: мягкое расталкивание. Каждый смотрит на соседей в радиусе 1.25 м и получает
+// боковую добавку к курсу: встречные расходятся плечом, попутные разъезжаются по полосам,
+// стоящий не «стена», а препятствие, которое обтекают. Никто не останавливается.
+const PED_SOFT_R=1.25;
+function pedSoftPush(p,ux,uz){
+  let sx=0,sz=0;
+  const r2=PED_SOFT_R*PED_SOFT_R;
+  for(const q of peds){
+    if(q===p||q.dead)continue;
+    const dx=p.px-q.px,dz=p.pz-q.pz,d2=dx*dx+dz*dz;
+    if(d2>r2||d2<1e-6)continue;
+    const d=Math.sqrt(d2);
+    // впереди или сбоку: сзади идущего не толкаем (он сам догоняет и обойдёт)
+    const along=-(dx*ux+dz*uz);
+    if(along<-0.35)continue;
+    const w=(PED_SOFT_R-d)/PED_SOFT_R;
+    sx+=dx/d*w;sz+=dz/d*w;
+  }
+  if(!sx&&!sz)return null;
+  // боковая составляющая — только перпендикуляр к курсу, чтобы не тормозить ход
+  const side=sx*(-uz)+sz*ux;
+  return side;
 }
 // сколько людей рядом с точкой (без самого пешехода)
 function pedCrowdAt(x,z,rad,self){
@@ -5440,14 +6152,22 @@ function navPump(){
       p.lastX=p.px;p.lastZ=p.pz;p.stuckT=0;p.jamT=0;p.blockT=0;
     }else{
       p.path=null;p.noPath=(p.noPath||0)+1;
-      p.bad={x:g.x,z:g.z,t:6,r:3};
+      p.bad={x:g.x,z:g.z,t:40,r:3};
       pedReleaseClaim(p);
-      // v118: маршрута нет — единый механизм: пауза до 1.5 с + новая цель. Без stand/группы.
-      pCollPauseThenGoal(p);
+      p.stage='stand';p.standLeft=0.5+Math.random()*0.9;p.goal=null;p.spd=0;
+      p.paceT=0;p.revN=0;p.paceX0=p.px;p.paceZ0=p.pz;
     }
   }
 }
 
+// v121: цель обязана лежать внутри окна навигации, иначе A* не строит маршрут
+// (окно ±90 м вокруг игрока, а пешеход мог быть в 86 м от игрока и брать цель в 60 м от себя).
+function navGoalOk(x,z){
+  if(!navGrid)navBuild();
+  const gx=Math.floor(x/NAV_S),gz=Math.floor(z/NAV_S);
+  return gx>=navGX0+2&&gz>=navGZ0+2&&gx<navGX0+navW-2&&gz<navGZ0+navH-2;
+}
+const NAV_GOAL_MAX=46;   // м: дальше маршрут почти всегда упирается в край окна
 // ── Цели: витрины, лавочки, прилавки ──
 function nearbySpots(px,pz,r){
   const pcx=Math.round(px/CELL),pcz=Math.round(pz/CELL),out=[];
@@ -5476,6 +6196,13 @@ function pickGoalSpot(px,pz,exc,bad,self){
     let tot=0;const ws=[];
     for(const s of list){
       if(exc&&Math.abs(s.x-exc.x)<1&&Math.abs(s.z-exc.z)<1)continue;
+      // v123: на каток — не больше RINK_MAX человек одновременно (считая и тех, кто туда идёт),
+      // и не сразу после того, как с него ушёл
+      if(s.k==='rink'){
+        const _r=rinkAt(s.x,s.z);
+        if(!_r||rinkLoad(_r)>=RINK_MAX)continue;
+        if(self&&(self.noRinkT||0)>0)continue;
+      }
       if(pass<2&&bad&&(bad.t||0)>0&&Math.hypot(s.x-bad.x,s.z-bad.z)<(bad.r||2))continue;
       // место уже выбран другим пешеходом — туда не идём (иначе двое сходятся в точку)
       const k=goalKeyOf(s),owner=goalClaims.get(k);
@@ -5494,7 +6221,10 @@ function pickGoalSpot(px,pz,exc,bad,self){
       const crowd=pedCrowdAt(s.x,s.z,2.6,self);
       if(pass<2&&crowd>=PED_CROWD_MAX)continue;
       const d=Math.hypot(s.x-px,s.z-pz);
-      const w=1/(8+d)/(1+crowd*0.7);
+      // v121: ближние и заведомо достижимые цели — иначе пешеход стоит после каждого отказа
+      if(pass<2&&(d>NAV_GOAL_MAX||!navGoalOk(s.x,s.z)))continue;
+      // v116: каток — притягательная цель, детей тянет к нему вдвое сильнее
+      const w=1/(8+d)/(1+crowd*0.7)*(s.k==='rink'?(self&&self.kid?2.4:1.6):1);
       ws.push([s,w]);tot+=w;
     }
     if(tot){
@@ -5506,43 +6236,93 @@ function pickGoalSpot(px,pz,exc,bad,self){
   return null;
 }
 
-// v118 ЕДИНЫЙ механизм паузы+новой цели (столкновение / нет пути / нет места / тупик):
-// короткая случайная остановка до 1.5 с — и сразу новая цель (pedNewGoal). Никакого
-// stage='stand', никакого чёрного списка, никакого «стоим группой». Только это.
-function pCollPauseThenGoal(p){
-  if((p.collT||0)<=0){p.collT=0.3+Math.random()*1.2;p.spd=0;p.path=null;}
-  if(p.collT>0)return;                 // ещё пауза
-  pedNewGoal(p);                        // пауза кончилась — новый маршрут
-}
 // ── Желание нового маршрута ──
 function pedNewGoal(p){
   pedReleaseClaim(p);
   const s=pickGoalSpot(p.px,p.pz,p.goal,p.bad,p);
-  // v117: места нет — не встаём колом (это массовая остановка). Просто стоим коротко и ищем заново.
-  if(!s){pCollPauseThenGoal(p);return;}
+  if(!s){p.goal=null;p.stage='stand';p.standLeft=0.6+Math.random()*0.8;p.spd=0;p.path=null;return;}
   p.goal=s;p.goalKey=goalKeyOf(s);goalClaims.set(p.goalKey,p);
   p.stage='go';p.repaths=0;p.waitT=0;p.stuckT=0;p.jamT=0;p.spd=0;
   p.path=null;p.pi=0;p.noPath=0;p.yieldT=0;p.blockT=0;
   p.paceT=0;p.revN=0;p.paceX0=p.px;p.paceZ0=p.pz;
   navRequest(p);
 }
-// v118 «остаться на месте» удалён как механизм — его больше никто не вызывает
-// (все массовые остановки убраны в v117). Оставлен только как короткое «нет места спавна»
-// в pedNewGoal (там это не массовая остановка, а ретрай цели). Функция-заглушка:
-function pedStandHere(p){ p.goal=null;p.collT=0.3+Math.random()*1.0; }
+// «остаться на месте»: маршрут перекрыт или пешеход мечется в тесном месте
+function pedStandHere(p,minT,maxT,blackR){
+  pedReleaseClaim(p);
+  p.goal=null;p.path=null;p.pi=0;p.spd=0;p.stage='stand';
+  p.standLeft=minT+Math.random()*(maxT-minT);
+  p.repaths=0;p.noPath=0;p.stuckT=0;p.blockT=0;p.waitT=0;p.revN=0;p.paceT=0;
+  p.paceX0=p.px;p.paceZ0=p.pz;
+  if(blackR)p.bad={x:p.px,z:p.pz,t:25,r:blackR};
+}
 // ── Спавн ──
 function pedFindSpawn(rng){
   for(let i=0;i<26;i++){
     const a=rng()*TAU, r=30+rng()*36;
     const x=player.x+Math.cos(a)*r, z=player.z+Math.sin(a)*r;
     if(pedSpawnVisible(x,z))continue;
-    if(!navSurface(x,z)||navBlocked(x,z,0.40))continue;
+    if(!navWalk(x,z)||navBlocked(x,z,0.40))continue;
     return{x:x,z:z};
   }
   return null;
 }
+// v123: общий конструктор — обычный спавн и спавн на льду катка
+function pedAdd(rng,x,z,hx,hz,speed,kid){
+  const P=makePed(rng,kid);
+  const p={P:P,uid:(spawnPedGroup.uid=(spawnPedGroup.uid||0)+1),
+    px:x,pz:z,hx:hx,hz:hz,speed:speed,spd:0,
+    t:rng()*10,wob:rng()*10,kid:kid,path:null,pi:0,repaths:0,stuckT:0,jamT:0,waitT:0,
+    lastX:x,lastZ:z,goal:null,goalKey:null,stage:'go',standLeft:0,reqId:0,reqPending:false,
+    yieldT:0,noPath:0,progT:0,blockT:0,revN:0,paceT:0,paceX0:x,paceZ0:z,mvx:0,mvz:0,
+    skate:null,svx:0,svz:0,noRinkT:0,leave:0};
+  P.g.position.x=x;P.g.position.z=z;P.g.position.y=walkSurfY(x,z); // v70: сразу на землю (рельеф)
+  P.g.rotation.y=Math.atan2(hx,hz);
+  scene.add(P.g);
+  peds.push(p);
+  return p;
+}
+// v123: часть пешеходов появляется уже на льду катка (не на глазах у игрока)
+function spawnPedOnRink(rng){
+  const cand=[];
+  for(const rk of RINKS.values()){
+    const d=Math.hypot(rk.x-player.x,rk.z-player.z);
+    if(d<11||d>66)continue;
+    if(!navGoalOk(rk.x,rk.z))continue;
+    if(rinkLoad(rk)>=RINK_MAX)continue;
+    cand.push(rk);
+  }
+  if(!cand.length)return false;
+  const rk=cand[Math.floor(rng()*cand.length)];
+  const n=1+(rng()<0.35?1:0);
+  let made=0;
+  for(let i=0;i<n;i++){
+    if(rinkLoad(rk)>=RINK_MAX)break;
+    let x=0,z=0,ok=false;
+    for(let tr=0;tr<16;tr++){
+      x=rk.x+rand2(rng,-rk.hw+1.6,rk.hw-1.6);
+      z=rk.z+rand2(rng,-rk.hd+1.3,rk.hd-1.3);
+      // вплотную и на глазах не появляемся; дальше 22 м — можно, иначе каток почти не пополняется
+      const _dx=x-player.x,_dz=z-player.z;
+      if(_dx*_dx+_dz*_dz<22*22&&pedSpawnVisible(x,z))continue;
+      if(navBlocked(x,z,0.34))continue;
+      ok=true;break;
+    }
+    if(!ok)continue;
+    let near=false;
+    for(const q of peds){const dx=q.px-x,dz=q.pz-z;if(dx*dx+dz*dz<1.0){near=true;break;}}
+    if(near)continue;
+    const a=rng()*TAU;
+    const p=pedAdd(rng,x,z,Math.cos(a),Math.sin(a),rand2(rng,1.6,2.2),rng()<0.35);
+    startSkate(p,rk);
+    made++;
+  }
+  return made>0;
+}
 function spawnPedGroup(){
   const rng=Math.random;
+  // v123: иногда пешеход появляется прямо на катке — уже катается
+  if(rng()<0.35&&spawnPedOnRink(rng))return;
   const sp=pedFindSpawn(rng);
   if(!sp)return;
   const fam=rng()<0.4;
@@ -5552,34 +6332,90 @@ function spawnPedGroup(){
   for(let i=0;i<n;i++){
     let x=sp.x+ux*i*0.95+rand2(rng,-0.15,0.15);
     let z=sp.z+uz*i*0.95+rand2(rng,-0.15,0.15);
-    if(!navSurface(x,z)||navBlocked(x,z,0.35)){x=sp.x+ux*i*1.1;z=sp.z+uz*i*1.1;}
+    if(!navWalk(x,z)||navBlocked(x,z,0.35)){x=sp.x+ux*i*1.1;z=sp.z+uz*i*1.1;}
     // не спавним внутрь другого пешехода: сдвигаем по ходу, иначе двое встают в одну точку
     for(const q of peds){
       const qx=q.px-x,qz=q.pz-z;
       if(qx*qx+qz*qz<0.5){x+=ux*0.9;z+=uz*0.9;}
     }
-    if(!navSurface(x,z)||navBlocked(x,z,0.35))continue;
-    const kid=fam?rng()<0.5:rng()<0.15;
-    const P=makePed(rng,kid);
-    const p={P:P,uid:(spawnPedGroup.uid=(spawnPedGroup.uid||0)+1),
-      px:x,pz:z,hx:ux,hz:uz,speed:speed*rand2(rng,0.9,1.1),spd:0,
-      t:rng()*10,wob:rng()*10,kid:kid,path:null,pi:0,repaths:0,stuckT:0,jamT:0,waitT:0,
-      lastX:x,lastZ:z,goal:null,goalKey:null,stage:'go',standLeft:0,reqId:0,reqPending:false,
-      yieldT:0,noPath:0,progT:0,blockT:0,revN:0,paceT:0,paceX0:x,paceZ0:z,mvx:0,mvz:0};
-    P.g.position.x=x;P.g.position.z=z;P.g.position.y=walkSurfY(x,z); // v70: сразу на землю (рельеф)
-    P.g.rotation.y=Math.atan2(ux,uz);
-    scene.add(P.g);
-    peds.push(p);
-    pedNewGoal(p);
+    if(!navWalk(x,z)||navBlocked(x,z,0.35))continue;
+    const kid=fam?rng()<0.6:rng()<0.24;
+    const p=pedAdd(rng,x,z,ux,uz,speed*rand2(rng,0.9,1.1),kid);
+    // v123: точка спавна оказалась на льду — пешеход сразу катается (если на катке есть места)
+    const rk0=rinkAt(x,z);
+    if(rk0){ if(rinkLoad(rk0)>=RINK_MAX){p.dead=true;peds.pop();continue;} startSkate(p,rk0); }
+    else pedNewGoal(p);
   }
+}
+// ═══════════ v123: КАТАНИЕ — не больше RINK_MAX на льду, скольжение с инерцией ═══════════
+const RINK_MAX=10;      // человек на одном катке одновременно
+const SKATE_VMAX=2.6;   // предел скорости на льду, м/с
+// занятость катка: кто уже внутри + кто идёт туда по маршруту
+function rinkLoad(rk){
+  let n=0;
+  for(const q of peds){
+    if(q.dead)continue;
+    if(rinkInside(rk,q.px,q.pz)||(q.goal&&q.goal.k==='rink'&&rinkInside(rk,q.goal.x,q.goal.z)))n++;
+  }
+  return n;
+}
+function startSkate(p,rk){
+  const a=Math.atan2(p.hz||0,p.hx||1)+(Math.random()-0.5)*1.1;
+  const sp=clamp(p.spd||0,0.7,1.5)||0.9;
+  p.skate=rk;p.stage='skate';p.spd=0;p.t=0;
+  p.path=null;p.pi=0;p.goal=null;pedReleaseClaim(p);
+  p.svx=Math.cos(a)*sp;p.svz=Math.sin(a)*sp;
+  p.skateT=9+Math.random()*17;
+  p.skGoal=null;p.leave=0;
+  p.faceX=p.px+p.svx;p.faceZ=p.pz+p.svz;
+}
+function pedEndSkate(p){
+  const rk=p.skate;
+  p.skate=null;p.svx=0;p.svz=0;p.leave=0;p.spd=0;
+  p.stage='stand';p.standLeft=0.4+Math.random()*0.7;
+  p.path=null;p.pi=0;p.goal=null;
+  p.noRinkT=25;                       // обратно на лёд — не сразу
+  if(rk)p.bad={x:rk.x,z:rk.z,t:20,r:rk.hw};
+}
+function pedSkate(p,rk,dt){
+  const limX=rk.hw-1.22, limZ=rk.hd-0.62;
+  p.skateT-=dt;
+  if(p.skateT<=0)p.leave=1;
+  let tx,tz;
+  if(p.leave){                          // уходим к проёму ворот (+z)
+    tx=rk.x;tz=rk.z+rk.hd+1.3;
+  }else{
+    if(!p.skGoal||Math.hypot(p.skGoal.x-p.px,p.skGoal.z-p.pz)<1.0||Math.random()<dt*0.1)
+      p.skGoal={x:rk.x+rand2(Math.random,-limX*0.85,limX*0.85),z:rk.z+rand2(Math.random,-limZ*0.85,limZ*0.85)};
+    tx=p.skGoal.x;tz=p.skGoal.z;
+  }
+  let dx=tx-p.px,dz=tz-p.pz,d=Math.hypot(dx,dz);
+  if(d<1e-3){dx=p.hx||1;dz=p.hz||0;d=1;}
+  dx/=d;dz/=d;
+  // руление медленное (лёд): вектор скорости плавно доворачивает к цели — отсюда дуги
+  const steer=p.leave?2.5:1.3;
+  const tv=SKATE_VMAX*(p.kid?0.95:1);
+  p.svx+=(dx*tv-p.svx)*Math.min(1,dt*steer);
+  p.svz+=(dz*tv-p.svz)*Math.min(1,dt*steer);
+  let nx=p.px+p.svx*dt, nz=p.pz+p.svz*dt;
+  // борта: отражаемся и не проваливаемся сквозь доску; выйти можно только в ворота
+  if(nx<rk.x-limX){nx=rk.x-limX;p.svx=Math.abs(p.svx)*0.5;}
+  else if(nx>rk.x+limX){nx=rk.x+limX;p.svx=-Math.abs(p.svx)*0.5;}
+  if(nz<rk.z-limZ){nz=rk.z-limZ;p.svz=Math.abs(p.svz)*0.5;}
+  else if(nz>rk.z+limZ&&!(p.leave&&Math.abs(nx-rk.x)<1.1)){nz=rk.z+limZ;p.svz=-Math.abs(p.svz)*0.5;}
+  p.px=nx;p.pz=nz;
+  pedResolveObstacles(p);
+  const sp=Math.hypot(p.svx,p.svz);
+  if(sp>0.12){p.hx=p.svx/sp;p.hz=p.svz/sp;p.faceX=p.px+p.hx;p.faceZ=p.pz+p.hz;}
+  if(p.leave&&p.pz>rk.z+rk.hd+0.35)pedEndSkate(p);
 }
 // ── Движение ──
 // точка пригодна для шага: проходимая поверхность и не внутри препятствия
-function pedGroundFree(x,z){return navSurface(x,z)>0&&!navBlocked(x,z,0.30);}
+function pedGroundFree(x,z){return navWalk(x,z)&&!navBlocked(x,z,0.30);}
 function pedFreeAhead(p,vx,vz,dist){
   for(let s=0.12;s<=dist+1e-6;s+=0.30){
     const x=p.px+vx*s,z=p.pz+vz*s;
-    if(!navSurface(x,z)||navBlocked(x,z,0.30))return false;
+    if(!navWalk(x,z)||navBlocked(x,z,0.30))return false;
   }
   return true;
 }
@@ -5621,14 +6457,35 @@ function pedCarAhead(p){
 }
 function pedAI(p,dt){
   if(p.bad&&p.bad.t>0)p.bad.t-=dt;
+  if((p.noRinkT||0)>0)p.noRinkT-=dt;
+  // v123: на льду катка — скольжение с инерцией вместо шага
+  const _rk=rinkAt(p.px,p.pz);
+  if(_rk){
+    if(!p.skate){
+      startSkate(p,_rk);
+      if(rinkLoad(_rk)>RINK_MAX)p.leave=1;   // мест уже нет — сразу к воротам
+    }
+    pedSkate(p,_rk,dt);
+    return;
+  }
+  if(p.skate)pedEndSkate(p);
   if((p.jamT||0)>0.8){p.jamT=0;p.stuckT=(p.stuckT||0)+0.9;}
   else p.jamT=Math.max(0,(p.jamT||0)-dt*0.4);
   if(p.stage==='stand'){
-    // v118: stage='stand' больше недостижим из живого кода (pedStandHere удалён как
-    // механизм массовой остановки). Если кто-то сюда всё же попал — НЕ стоим группой,
-    // сразу новая цель (это и есть «убрать все массовые остановки»).
-    p.crowdT=0;p.standLeft=0;p.spd=0;
-    pCollPauseThenGoal(p);
+    p.spd=Math.max(0,p.spd-dt*5);
+    p.standLeft-=dt;
+    p.waitT=0;p.stuckT=0;
+    // v66: стоять в куче больше трёх не хотим — расходимся, место больше не берём
+    p.crowdT=(p.crowdT||0)+dt;
+    if(p.crowdT>0.8){
+      p.crowdT=0;
+      if(pedCrowdAt(p.px,p.pz,2.0,p)>=PED_CROWD_MAX){
+        p.standLeft=Math.min(p.standLeft,0.7+Math.random());
+        if(p.goal)p.bad={x:p.goal.x,z:p.goal.z,t:15,r:3};
+        p.goal=null;
+      }
+    }
+    if(p.standLeft<=0)pedNewGoal(p);
     return;
   }
   if((p.yieldT||0)>0){
@@ -5652,18 +6509,21 @@ function pedAI(p,dt){
   let dx=wp.x-p.px,dz=wp.z-p.pz,d=Math.hypot(dx,dz);
   const last=p.pi>=p.path.length-1;
   if(last&&d<0.7){
-    // v117: пришли — короткая пауза до 1.5 с и новая цель (никакого stand 4-16 с,
-    // никакого blacklist на 20 с — толпа у цели больше не замирает «целым перекрёстком»).
-    p.stage='go';
+    // пришли: стоим у цели 4–16 с, в толпе — чуть меньше
+    p.stage='stand';
     let crowd=0;
     if(p.goal)for(const q of peds){
       if(q===p)continue;
       const qx=q.px-p.goal.x,qz=q.pz-p.goal.z;
       if(qx*qx+qz*qz<25)crowd++;
     }
-    p.collT=0.3+Math.random()*1.2;p.spd=0;p.path=null;p.pi=0;
-    p.goal=null;
-    pedNewGoal(p);
+    if(crowd>=PED_CROWD_MAX){
+      // v66: у цели собралась толпа — не задерживаемся и это место больше не берём
+      p.standLeft=0.8+Math.random()*1.4;
+      if(p.goal)p.bad={x:p.goal.x,z:p.goal.z,t:20,r:4};
+    } else p.standLeft=clamp(1.2+Math.random()*2.8+(p.kid?0.8:0),1.2,4.6); // v121: было 4–16 с
+    p.spd=0;p.path=null;p.pi=0;
+    if(p.goal){p.faceX=p.goal.x;p.faceZ=p.goal.z;}
     return;
   }
   if(d<1e-4){p.pi++;return;}
@@ -5677,7 +6537,7 @@ function pedAI(p,dt){
   let tx=tgtX, tz=tgtZ;
   if(useLane){
     const lx=tgtX+uz*PED_LANE, lz=tgtZ-ux*PED_LANE;
-    if(navSurface(lx,lz)>0&&!navBlocked(lx,lz,0.30)){tx=lx;tz=lz;}
+    if(navWalk(lx,lz)&&!navBlocked(lx,lz,0.30)){tx=lx;tz=lz;}
   }
   const ddx=tx-p.px,ddz=tz-p.pz,dd=Math.hypot(ddx,ddz);
   if(dd>1e-4){ux=ddx/dd;uz=ddz/dd;}
@@ -5690,34 +6550,26 @@ function pedAI(p,dt){
   let vx=ux,vz=uz;
   const probe=clamp(dd+0.35,0.5,1.7);
   p.avoidT=Math.max(0,(p.avoidT||0)-dt);
-  if(p.avoidT<=0)p.avoidSide=0;
+  if(p.avoidT<=0){p.avoidSide=0;p.sidePref=0;}
   // другие пешеходы участвуют в движении: человек впереди вплотную — не виляем и не толкаемся,
   // а стоим на месте и ждём, как юнит с перекрытым проходом
   let blocked=false, slowCap=0;
-  // v117: столкновение пешеходов — ОБА останавливаются на случайное время до 1.5 с
-  // и ищут новый маршрут. Это ЕДИНСТВЕННЫЙ механизм остановки при столкновении;
-  // все «массовые остановки» (stand на 2-7 с, blacklist на 15-25 с, crowd>MAX → stand)
-  // удалены — группа больше не запирает ни перекрёсток, ни переулок.
-  const coll=pedAhead(p,ux,uz,0.55);
-  if(coll){
-    const cT=(p.collT||0);
-    if(cT<=0){p.collT=0.3+Math.random()*1.2;p.collX=coll.px;p.collZ=coll.pz;
-      if((coll.collT||0)<=0)coll.collT=0.3+Math.random()*1.2;} // v118: ОБА останавливаются до 1.5 с
-    p.spd=Math.max(0,p.spd-dt*6);if(p.collT>0)return;
-  }else p.collT=0;
   const who=pedAhead(p,ux,uz,Math.max(1.1,probe));
-  if(who&&(who.collT||0)<=0){
+  if(who){
     const wd=Math.hypot(who.px-p.px,who.pz-p.pz);
-    const sameDir=(who.hx||0)*ux+(who.hz||0)*uz;
+    const sameDir=(who.hx||0)*ux+(who.hz||0)*uz;   // >0 — идём в одну сторону
     if(who.spd<0.15){
-      if(wd<0.75)slowCap=0.12;
-      else if(wd<1.3)slowCap=0.35;
+      // v114: стоящий впереди — не «стена»: обходим с выбранной стороны,
+      // вплотную только притормаживаем; стоим, лишь если обойти негде совсем
+      if(wd<0.42)blocked=true;
+      else slowCap=wd<0.9?0.45:0.8;
     }else if(sameDir>-0.2){
-      slowCap=Math.max(0.25,Math.min(who.spd,p.speed*0.95));
-    }else if(wd<0.5){
-      if((who.uid||0)>(p.uid||0))slowCap=0.12;
-      else slowCap=0.3;
-    }else slowCap=Math.max(0.3,who.spd*0.6);
+      // попутный: не догоняем в упор, но и не встаём
+      slowCap=Math.max(0.35,Math.min(who.spd,p.speed*0.98));
+    }else if(wd<0.55){
+      // встречный вплотную: оба чуть уступают вправо — без «кто главнее»
+      slowCap=0.45;
+    }else slowCap=Math.max(0.45,who.spd*0.75);
   }
   if(!blocked&&!pedFreeAhead(p,vx,vz,probe)){
     const order=p.avoidSide>0?[0.45,0.9,1.35,1.9,-0.45,-0.9,-1.35,-1.9]
@@ -5729,15 +6581,17 @@ function pedAI(p,dt){
       const nx=ux*ca-uz*sa,nz=ux*sa+uz*ca;
       if(pedFreeAhead(p,nx,nz,probe)){vx=nx;vz=nz;ok=true;p.avoidSide=a>0?1:-1;p.avoidT=0.8;break;}
     }
-    // v115: все углы заняты — шаг ПЕРПЕНДИКУЛЯРНО в сторону (гарантированно разойтись),
-    // а не вставать колом. В узком переулке шаг вбок по латерали — единственный выход.
-    if(!ok){
-      const latX=uz, latZ=-ux;                       // перпендикуляр к ходу
-      if(pedFreeAhead(p,latX,latZ,0.5)||pedStepFree(p,p.px+latX*0.6,p.pz+latZ*0.6)){vx=latX;vz=latZ;ok=true;p.avoidSide=1;}
-      else if(pedFreeAhead(p,-latX,-latZ,0.5)||pedStepFree(p,p.px-latX*0.6,p.pz-latZ*0.6)){vx=-latX;vz=-latZ;ok=true;p.avoidSide=-1;}
-      // v117: совсем некуда — не встаём колом (это и была «массовая остановка» в толпе),
-      // а короткая пауза до 1.5 с + новая цель. slowCap 0.12, чтобы не толкаться на месте.
-      if(!ok){slowCap=0.12;p.collT=Math.max(p.collT||0,0.3+Math.random()*1.0);blocked=false;}
+    if(!ok)blocked=true;
+  }
+  if(!blocked){
+    // мягкое расталкивание: держим свою сторону и плавно уходим с чужой линии
+    const side=pedSoftPush(p,vx,vz);
+    if(side){
+      const mag=clamp(Math.abs(side)*1.6,0,0.55);
+      const sgn=p.sidePref||(p.sidePref=side>=0?1:-1);
+      const nx=vx-uz*mag*sgn, nz=vz+ux*mag*sgn;
+      const nl=Math.hypot(nx,nz)||1;
+      if(pedFreeAhead(p,nx/nl,nz/nl,0.6)){vx=nx/nl;vz=nz/nl;}
     }
   }
   if(blocked){vx=0;vz=0;slowCap=0;}
@@ -5786,7 +6640,7 @@ function pedAI(p,dt){
   p.paceT=(p.paceT||0)+dt;
   if(p.paceT>6){
     const net=Math.hypot(p.px-(p.paceX0===undefined?p.px:p.paceX0),p.pz-(p.paceZ0===undefined?p.pz:p.paceZ0));
-    if((p.revN||0)>=3&&net<6){p.pedNewGoal&&p.pedNewGoal();p.stuckT=0;p.repaths=0;return;}
+    if((p.revN||0)>=3&&net<6){pedStandHere(p,3,7,3);return;}
     p.paceT=0;p.revN=0;p.paceX0=p.px;p.paceZ0=p.pz;
   }
   pedResolveObstacles(p);
@@ -5802,7 +6656,7 @@ function pedAI(p,dt){
     p.stuckT=0;
     p.repaths=(p.repaths||0)+1;
     // перестроение маршрута с учётом людей; если пройти так и не удалось — постоять на месте
-    if(p.repaths>2){p.pedNewGoal&&p.pedNewGoal();p.stuckT=0;p.repaths=0;return;}
+    if(p.repaths>2)pedStandHere(p,2.5,5,3);
     else{navRequest(p);}
   }
 }
@@ -5869,7 +6723,8 @@ function updatePeds(dt){
     const doAI=!AI.thr||p.pd2<near2||(fr%AI.thr)===0;
     if(doAI)pedAI(p,dt);
     // ── визуальная часть ──
-    const still=p.spd<0.06;
+    const sk=!!p.skate;
+    const still=sk||p.spd<0.06;
     p.wobA=lerp(p.wobA===undefined?0:p.wobA,still?0:1,Math.min(1,dt*4));
     const wob=Math.sin(p.wob+now*0.001)*0.16*p.wobA;
     const rx=p.hz||0,rz=-(p.hx||0);
@@ -5885,9 +6740,21 @@ function updatePeds(dt){
     }
     if(!still)p.t+=dt*p.spd*(p.kid?4.4:3.4);
     const s1=Math.sin(p.t),c1=Math.cos(p.t);
-    const legA=still?0:(p.kid?0.62:0.45),armA=still?0:(p.kid?0.75:0.4);
-    if(p.P.legL){p.P.legL.rotation.x=s1*legA;p.P.legR.rotation.x=-s1*legA;}
-    if(p.P.armL){p.P.armL.rotation.x=-s1*armA;p.P.armR.rotation.x=s1*armA;}
+    if(sk){
+      // v123: на льду шаг «замирает» — фиксированная поза катания (ноги врозь, руки в стороны),
+      // а движение идёт по инерции (pedSkate)
+      if(p.P.legL){p.P.legL.rotation.x=0.10;p.P.legR.rotation.x=-0.10;
+        p.P.legL.rotation.z=0.16;p.P.legR.rotation.z=-0.16;}
+      if(p.P.armL){p.P.armL.rotation.x=-0.16;p.P.armR.rotation.x=0.16;
+        p.P.armL.rotation.z=0.55;p.P.armR.rotation.z=-0.55;}
+    }else{
+      const legA=still?0:(p.kid?0.62:0.45),armA=still?0:(p.kid?0.75:0.4);
+      if(p.P.legL){p.P.legL.rotation.x=s1*legA;p.P.legR.rotation.x=-s1*legA;
+        p.P.legL.rotation.z=0;p.P.legR.rotation.z=0;}
+      if(p.P.armL){p.P.armL.rotation.x=-s1*armA;p.P.armR.rotation.x=s1*armA;
+        p.P.armL.rotation.z=0;p.P.armR.rotation.z=0;}
+      p.P.g.rotation.x=0;
+    }
     if(p.kid)p.P.g.rotation.z=s1*0.06;
     if(p.P.skirt){p.P.skirt.rotation.x=c1*0.07;p.P.skirt.rotation.z=s1*0.05;}
     if(p.P.scarfM)p.P.scarfM.position.y=1.38+Math.abs(c1)*0.02;
@@ -5895,7 +6762,7 @@ function updatePeds(dt){
     if(p.P.braidH)p.P.braidH.rotation.x=c1*0.12;
     if(p.P.cone)p.P.cone.rotation.z=c1*0.05;
     if(p.P.halo)p.P.halo.position.y=1.72+Math.abs(s1)*0.015;
-    p.P.g.position.y=walkSurfY(p.px,p.pz)+Math.abs(c1)*0.02+(p.kid?Math.abs(s1)*0.07:0);
+    p.P.g.position.y=walkSurfY(p.px,p.pz)+(sk?0:Math.abs(c1)*0.02+(p.kid?Math.abs(s1)*0.07:0));
     if(p.pd2>PED_NAV_R*PED_NAV_R){pedReleaseClaim(p);scene.remove(p.P.g);p.dead=true;peds.splice(i,1);}
   }
   // мягкое расталкивание пешеходов (стоящих не толкаем вбок — они просто расходятся)
@@ -5953,7 +6820,7 @@ function updatePeds(dt){
   }
   // страховка: расталкивание не должно выносить пешехода с проходимой поверхности
   for(const p of peds){
-    if(navSurface(p.px,p.pz)===0){
+    if(!navWalk(p.px,p.pz)){
       const f=navSurfacePoint(p.px,p.pz,3);
       if(f){p.px=f.x;p.pz=f.z;}
     }else if(navBlocked(p.px,p.pz,0.30)){
@@ -6489,23 +7356,119 @@ function updateSnow(dt,t){
 }
 const skyGroup=new THREE.Group();
 scene.add(skyGroup);
+// v114: звёзды и луна — РАЗНЫЕ слои. Раньше они лежали в одной геометрии, и любой
+// шейдерный эффект «вокруг луны» гасил бы и саму луну. Теперь у звёзд свой материал
+// (uSkyK=1): у луны звёзды мельчают и пропадают, сама луна остаётся.
+const MOON_POS=[-160,120,80];
+const MAT_STAR_PTS=(()=>{
+  const m=makeGlowMat(0.0,1.0,0.8,0);
+  m.uniforms.uSkyK.value=1.0;
+  const L=Math.hypot(MOON_POS[0],MOON_POS[1],MOON_POS[2]);
+  m.uniforms.uMoonDir.value.set(MOON_POS[0]/L,MOON_POS[1]/L,MOON_POS[2]/L);
+  GLOW_K_MATS.push(m);
+  return m;
+})();
 {
-  const n=320,pp=[],pc=[],ps=[];
+  const n=420,pp=[],pc=[],ps=[];
   for(let i=0;i<n;i++){
-    const a=Math.random()*TAU, e=Math.random()*Math.PI*0.42+0.08;
+    const a=Math.random()*TAU, e=Math.random()*Math.PI*0.46+0.05;
     const rr=240;
     pp.push(Math.cos(a)*Math.cos(e)*rr,Math.sin(e)*rr,Math.sin(a)*Math.cos(e)*rr);
     const w=rand(0.7,1);
     pc.push(w*0.85,w*0.9,w);
     ps.push(rand(2,5));
   }
-  pp.push(-160,120,80); pc.push(0.9,0.93,1); ps.push(420);
-  pp.push(-160,119,80); pc.push(0.75,0.8,1); ps.push(900);
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(pp,3));
   g.setAttribute('pcolor',new THREE.Float32BufferAttribute(pc,3));
   g.setAttribute('size',new THREE.Float32BufferAttribute(ps,1));
-  skyGroup.add(new THREE.Points(g,MAT_SKY_PTS));
+  skyGroup.add(new THREE.Points(g,MAT_STAR_PTS));
+  const mp=[],mc=[0.9,0.93,1,0.75,0.8,1],ms=[420,900];
+  mp.push(MOON_POS[0],MOON_POS[1],MOON_POS[2]);
+  mp.push(MOON_POS[0],MOON_POS[1]-1,MOON_POS[2]);
+  const mg=new THREE.BufferGeometry();
+  mg.setAttribute('position',new THREE.Float32BufferAttribute(mp,3));
+  mg.setAttribute('pcolor',new THREE.Float32BufferAttribute(mc,3));
+  mg.setAttribute('size',new THREE.Float32BufferAttribute(ms,1));
+  skyGroup.add(new THREE.Points(mg,MAT_SKY_PTS));
+}
+// ═══════════ ФЕЙЕРВЕРКИ ═══════════
+// Раз в минуту над городом раскрывается залп: 2–3 «шапки» по 110 искр. Искры —
+// точки в том же glow-слое, что и звёзды, поэтому они читаются сквозь туман и
+// не грузят кадр: 900 точек на весь салют, без света и без спрайтов.
+const FW_N=900, FW_PERIOD=60;
+const fwGeo=new THREE.BufferGeometry();
+const fwPos=new Float32Array(FW_N*3), fwCol=new Float32Array(FW_N*3), fwSize=new Float32Array(FW_N);
+const fwVel=new Float32Array(FW_N*3), fwLife=new Float32Array(FW_N), fwMax=new Float32Array(FW_N);
+const fwBase=new Float32Array(FW_N*3);
+fwGeo.setAttribute('position',new THREE.BufferAttribute(fwPos,3));
+fwGeo.setAttribute('pcolor',new THREE.BufferAttribute(fwCol,3));
+fwGeo.setAttribute('size',new THREE.BufferAttribute(fwSize,1));
+const fwMat=makeGlowMat(0.0,1.0,0.8,0);
+fwMat.depthTest=false;
+const fwPts=new THREE.Points(fwGeo,fwMat);
+fwPts.frustumCulled=false;
+fwPts.renderOrder=4;
+skyGroup.add(fwPts);
+const FW_COLORS=[[1,0.82,0.35],[1,0.32,0.28],[0.35,1,0.55],[0.4,0.65,1],[0.85,0.45,1],[1,1,1],[0.4,1,1]];
+let fwT=FW_PERIOD-14;   // первый залп через ~14 с после старта, дальше — раз в минуту
+const fwQueue=[];
+function fwBurst(cx,cy,cz,col,count,spd){
+  let made=0;
+  for(let i=0;i<FW_N&&made<count;i++){
+    if(fwLife[i]>0)continue;
+    const a=Math.random()*TAU, e=Math.acos(2*Math.random()-1);
+    const sp=spd*(0.55+Math.random()*0.75);
+    fwPos[i*3]=cx; fwPos[i*3+1]=cy; fwPos[i*3+2]=cz;
+    fwVel[i*3]=Math.sin(e)*Math.cos(a)*sp;
+    fwVel[i*3+1]=Math.cos(e)*sp;
+    fwVel[i*3+2]=Math.sin(e)*Math.sin(a)*sp;
+    const j=0.75+Math.random()*0.5;
+    fwBase[i*3]=col[0]*j; fwBase[i*3+1]=col[1]*j; fwBase[i*3+2]=col[2]*j;
+    fwMax[i]=1.5+Math.random()*1.2; fwLife[i]=fwMax[i];
+    fwSize[i]=1.6+Math.random()*1.6;
+    made++;
+  }
+}
+function fwSchedule(){
+  const n=2+(Math.random()<0.45?1:0);
+  const base=3+Math.random()*5;   // высота залпа, м
+  for(let i=0;i<n;i++){
+    const a=Math.random()*TAU, r=70+Math.random()*120;
+    fwQueue.push({
+      t:i*(0.5+Math.random()*0.6),
+      x:Math.cos(a)*r, y:52+base+Math.random()*34, z:Math.sin(a)*r,
+      col:FW_COLORS[(Math.random()*FW_COLORS.length)|0],
+      n:90+((Math.random()*60)|0), spd:9+Math.random()*7
+    });
+  }
+}
+function updateFireworks(dt){
+  fwT-=dt;
+  if(fwT<=0){fwT=FW_PERIOD;fwSchedule();}
+  for(let q=fwQueue.length-1;q>=0;q--){
+    const b=fwQueue[q];
+    b.t-=dt;
+    if(b.t<=0){fwBurst(b.x,b.y,b.z,b.col,b.n,b.spd);fwQueue.splice(q,1);}
+  }
+  let alive=0;
+  for(let i=0;i<FW_N;i++){
+    if(fwLife[i]<=0){fwSize[i]=0;continue;}
+    fwLife[i]-=dt;
+    if(fwLife[i]<=0){fwSize[i]=0;fwCol[i*3]=fwCol[i*3+1]=fwCol[i*3+2]=0;continue;}
+    alive++;
+    const dmp=Math.max(0,1-1.1*dt);
+    fwVel[i*3]*=dmp; fwVel[i*3+2]*=dmp;
+    fwVel[i*3+1]=fwVel[i*3+1]*dmp-7.5*dt;
+    fwPos[i*3]+=fwVel[i*3]*dt;
+    fwPos[i*3+1]+=fwVel[i*3+1]*dt;
+    fwPos[i*3+2]+=fwVel[i*3+2]*dt;
+    const k=fwLife[i]/fwMax[i], f=Math.pow(k,1.4);
+    fwCol[i*3]=fwBase[i*3]*f; fwCol[i*3+1]=fwBase[i*3+1]*f; fwCol[i*3+2]=fwBase[i*3+2]*f;
+    fwSize[i]=2.6*f+0.5;
+  }
+  fwPts.visible=alive>0;
+  if(alive>0){fwGeo.attributes.position.needsUpdate=true;fwGeo.attributes.pcolor.needsUpdate=true;fwGeo.attributes.size.needsUpdate=true;}
 }
 // v108: ТОЧЕЧНЫЕ СВЕТА — только фонари и фонарики в переулках.
 // Раньше в сцене ВСЕГДА висели 12 PointLight, и они цеплялись к любым «якорям»:
@@ -6588,6 +7551,7 @@ function lerpAngle(a,b,t){let d=b-a;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=T
 function setAuto(on){
   if(autoMode===on)return;
   autoMode=on;
+  player.vx=0;player.vz=0;   // v123: накат на льду не переносится в авторежим
   el.autoBadge.classList.toggle('show',on);
   if(on){reqWake();startNoSleep();}else{relWake();stopNoSleep();}
   if(!on){
@@ -6713,10 +7677,40 @@ function updateManual(dt,mx,mz){
   if(len>1){mx/=len;mz/=len;}
   const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
   const rx=Math.cos(player.yaw),rz=-Math.sin(player.yaw);
-  player.x+=(fx*mz+rx*mx)*spd*dt;
-  player.z+=(fz*mz+rz*mx)*spd*dt;
+  const dirX=fx*mz+rx*mx, dirZ=fz*mz+rz*mx;
+  if(player.ivx===undefined){player.vx=player.vx||0;player.vz=player.vz||0;player.ivx=0;player.ivz=0;player.onIce=false;}
+  // v123: на льду катка — инерция: разгон плавный, поворот идёт дугой, после отпускания
+  // клавиш игрок ещё катится и постепенно останавливается. На снегу — обычная ходьба,
+  // остаётся только короткий выкат, если игрок только что съехал со льда.
+  const ice=!!rinkAt(player.x,player.z);
+  if(ice&&!player.onIce){player.ivx=player.vx;player.ivz=player.vz;} // вошёл на лёд — накат сохраняется
+  player.onIce=ice;
+  if(ice){
+    const k=Math.min(1,dt*(len>0.25?1.9:0.55));
+    player.ivx+=(dirX*spd-player.ivx)*k;
+    player.ivz+=(dirZ*spd-player.ivz)*k;
+    const vmax=spd*1.1,v=Math.hypot(player.ivx,player.ivz);
+    if(v>vmax){player.ivx*=vmax/v;player.ivz*=vmax/v;}
+    if(v<0.03){player.ivx=0;player.ivz=0;}
+    player.vx=player.ivx;player.vz=player.ivz;
+  }else{
+    const k=Math.max(0,1-dt*9);
+    player.ivx*=k;player.ivz*=k;
+    if(Math.abs(player.ivx)<0.06)player.ivx=0;
+    if(Math.abs(player.ivz)<0.06)player.ivz=0;
+    player.vx=dirX*spd+player.ivx;
+    player.vz=dirZ*spd+player.ivz;
+  }
+  const px0=player.x,pz0=player.z;
+  player.x+=player.vx*dt;
+  player.z+=player.vz*dt;
   const r2=collide(player.x,player.z,0.5);
   player.x=r2[0];player.z=r2[1];
+  if(ice&&dt>1e-4){ // в борт не вдавливаемся: скорость = реальное смещение
+    player.ivx=(player.x-px0)/dt;
+    player.ivz=(player.z-pz0)/dt;
+    player.vx=player.ivx;player.vz=player.ivz;
+  }
   collidePlayerCars();
   player.bob+=len*dt*8;
 }
@@ -7183,6 +8177,7 @@ function loop(now){
   updatePeds(dt);
   updateCars(dt);
   updateSnow(dt,now*0.001);
+  updateFireworks(dt);   // v114: раз в минуту салют над городом
   updateDynLights(dt);
   skyGroup.position.set(player.x,0,player.z);
   renderer.render(scene,camera);
