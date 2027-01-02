@@ -271,6 +271,7 @@
 </script>
 
 <script>
+
 /* Игра — обычный (не module) скрипт: так она работает и при открытии файла напрямую с устройства (file://),
    где Chrome запрещает <script type="module">. Запуск самого тела отложен до готовности three.js: загрузчик вызывает window.__xmasStart. */
 (function(){
@@ -340,7 +341,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v124';
+const GAME_VERSION='v128';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -500,6 +501,9 @@ MAT_BEACON.depthTest=false;
 GLOW_K_MATS.push(MAT_BEACON);
 
 const MAT_SOLID=new THREE.MeshLambertMaterial({vertexColors:true});
+// v127: подол/юбка — поверхность без крышек (латэ), поэтому нужен двусторонний материал:
+// иначе снизу и с изнанки подол «исчезает».
+const MAT_CLOTH=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});
 const MAT_EMISSIVE=new THREE.MeshBasicMaterial({vertexColors:true});
 const MAT_POOL=new THREE.MeshBasicMaterial({vertexColors:true,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false});
 
@@ -898,10 +902,12 @@ function lampBlockedByProps(B,x,z){
 function lampClear(B,x,z){return !lampBlockedByTrees(B,x,z)&&!lampBlockedByProps(B,x,z);}
 function lampShift(B,x,z){
   for(const o of[[2,0],[-2,0],[0,2],[0,-2],[4,0],[-4,0],[0,4],[0,-4],[2,2],[-2,2],[2,-2],[-2,-2]])
-    if(lampClear(B,x+o[0],z+o[1]))return[x+o[0],z+o[1]];
+  { if(onRink(x+o[0],z+o[1],0.9))continue;   // v125: сдвиг не заводит фонарь на лёд
+    if(lampClear(B,x+o[0],z+o[1]))return[x+o[0],z+o[1]]; }
   return null;
 }
 function smallLamp(B,x,z){
+  if(onRink(x,z,0.9))return;   // v125: фонарь не ставим на лёд
   if(!lampClear(B,x,z)){
     const s=lampShift(B,x,z);
     if(!s)return;
@@ -961,6 +967,7 @@ function helixLights(B,cx,cz,y0,y1,r0,r1,turns,rng){
 
 // ═══════════════════ PROPS ═══════════════════
 function lampPost(B,x,z,rng){
+  if(onRink(x,z,0.9))return;   // v125: уличный фонарь не ставим на лёд
   if(!lampClear(B,x,z)){
     const s=lampShift(B,x,z);
     if(!s)return;
@@ -980,6 +987,7 @@ function lampPost(B,x,z,rng){
   for(let i=0;i<4;i++) pt(B,x,1.39+i*0.6,z+0.12,pick(FEST,rng),0.22);
 }
 function firTree(B,x,z,s,rng,xmas){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   const cr=1.55*s;
   if(treeBlockedByLamps(B,x,z,cr))return;
   push(B.solid,CYL5,0x4a3020,x,0.7*s,z,0,0.16*s,1.4*s,0.16*s);
@@ -1001,6 +1009,7 @@ function firTree(B,x,z,s,rng,xmas){
   B.trees.push(x,z,cr);
 }
 function decidTree(B,x,z,s,rng){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   const cr=1.5*s;
   if(treeBlockedByLamps(B,x,z,cr))return;
   push(B.solid,CYL5,0x4a3828,x,1.1*s,z,0,0.13*s,2.2*s,0.13*s);
@@ -1013,6 +1022,7 @@ function decidTree(B,x,z,s,rng){
   B.trees.push(x,z,cr);
 }
 function bench(B,x,z,ry,rng){
+  if(onRink(x,z,0.9))return;   // v125: на катке лавочек нет
   // v60: лавочка не ставится вплотную к уже стоящим объектам (фонари, деревья, стены — их aabbs)
   for(let i=0;i<B.aabbs.length;i++){
     const a=B.aabbs[i];
@@ -1032,6 +1042,7 @@ function bench(B,x,z,ry,rng){
   regSpot(B,x+0.9*Math.sin(ry),z+0.9*Math.cos(ry),'bench',0.9,0.9);
 }
 function snowman(B,x,z,rng){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   push(B.solid,SPH,0xf0f4ff,x,0.45,z,0,0.45,0.45,0.45);
   push(B.solid,SPH,0xf0f4ff,x,1.05,z,0,0.32,0.32,0.32);
   push(B.solid,SPH,0xf0f4ff,x,1.5,z,0,0.22,0.22,0.22);
@@ -1042,6 +1053,7 @@ function snowman(B,x,z,rng){
   aabb(B,x,z,0.5,0.5);
 }
 function monument(B,x,z,rng){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   // v116: памятник переделан — трёхступенчатый гранитный стилобат, высокая стела
   // с карнизом и бронзовая фигура с поднятой рукой. Источников света на нём нет.
   const gr=0x8e8f9c, gr2=0x7c7d8a, br=0x4a5a6e, br2=0x5b6c80;
@@ -1066,6 +1078,7 @@ function monument(B,x,z,rng){
   regSpot(B,x,z+3.4,'monument',1.0,1.0);
 }
 function gazebo(B,x,z,rng){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   push(B.solid,CYL6,0x8a8a96,x,0.25,z,0,3.2,0.5,3.2);
   for(let i=0;i<6;i++){
     const a=i/6*TAU;
@@ -1082,6 +1095,7 @@ function gazebo(B,x,z,rng){
   regSpot(B,x,z,'gazebo',3.2,3.2);
 }
 function tent(B,x,z,rng,scale,open){
+  if(onRink(x,z,0.9))return;   // v125: шатёр не ставим на лёд
   const s=scale||1;
   const awn=pick([0xc43a3a,0x2e7a4a,0x3a5ac4,0xc47a2e,0xd4d4e0],rng);
   const ph=3.2*s;
@@ -1111,6 +1125,7 @@ function tent(B,x,z,rng,scale,open){
   regSpot(B,x,z,'tent',2.0*s,2.0*s);
 }
 function candyCane(B,x,z,rng){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   push(B.solid,CYL5,0xf2f2f4,x,0.95,z,0,0.09,1.9,0.09);
   for(const yy of[0.35,0.9,1.45])
     push(B.solid,CYL5,0xd43a3a,x,yy,z,0,0.096,0.26,0.096);
@@ -1123,6 +1138,7 @@ function candyCane(B,x,z,rng){
 // v94: half — половина просвета между столбами (раньше было жёстко 2.2 м при просвете 3.7 м,
 // столбы уходили в стены соседних домов). Перекладина и гирлянда подгоняются под просвет.
 function archway(B,x,z,ry,rng,half){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   const H=half===undefined?2.2:half, cw=H*2+1.0, bw=Math.min(2.2,H*1.1);
   push(B.solid,CYL6,0x7a6a5a,x-Math.cos(ry)*H,2.5,z+Math.sin(ry)*H,0,0.35,5,0.35);
   push(B.solid,CYL6,0x7a6a5a,x+Math.cos(ry)*H,2.5,z-Math.sin(ry)*H,0,0.35,5,0.35);
@@ -1417,6 +1433,16 @@ function rinkAt(x,z){
   return (Math.abs(x-r.x)<r.hw-0.28&&Math.abs(z-r.z)<r.hd-0.28)?r:null;
 }
 function rinkInside(rk,x,z){return Math.abs(x-rk.x)<rk.hw&&Math.abs(z-rk.z)<rk.hd;}
+// v125: точка попадает на лёд любого уже построенного катка (с запасом m).
+// Нужно, чтобы лавочки/фонари/деревья/шатры не вставали посреди льда.
+function onRink(x,z,m){
+  if(!RINKS.size)return null;
+  const mm=m||0;
+  for(const r of RINKS.values()){
+    if(Math.abs(x-r.x)<r.hw+mm&&Math.abs(z-r.z)<r.hd+mm)return r;
+  }
+  return null;
+}
 
 // ── КАТОК ──
 function iceRink(B,x,z,w,d,rng){
@@ -1895,6 +1921,7 @@ function spotFree(B,x,z,r){
   return true;
 }
 function artObject(B,x,z,rng){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   const k=Math.floor(rng()*3);
   push(B.solid,CYL6,0x8a8a96,x,0.35,z,0,1.0,0.7,1.0);
   push(B.solid,BOX,SNOW_TOP,x,0.73,z,0,0.92,0.06,0.92);
@@ -2165,6 +2192,7 @@ function building(B,cx,cz,w,d,fl,rng,shops,noAwn){
 }
 function litE(rng){return rng()<0.5;}
 function nutcracker(B,x,z,rng){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   push(B.solid,CYL6,0xc43030,x,0.8,z,0,0.3,1.6,0.3);
   push(B.solid,SPH,0xf0c8a0,x,1.85,z,0,0.22,0.22,0.22);
   push(B.solid,CYL5,0x20202c,x,2.15,z,0,0.24,0.28,0.24);
@@ -2176,6 +2204,7 @@ function nutcracker(B,x,z,rng){
   aabb(B,x,z,0.35,0.35);
 }
 function fountain(B,x,z,rng){
+  if(onRink(x,z,0.9))return;   // v125: объект не ставим на лёд
   push(B.solid,CYL6,0x8a8a96,x,0.4,z,0,2.4,0.8,2.4);
   push(B.solid,CYL6,0x9ab0d0,x,0.82,z,0,2.0,0.1,2.0);
   push(B.solid,CONE6,0xcfe0f4,x,1.4,z,0,1.2,1.4,1.2);
@@ -4084,21 +4113,12 @@ function buildPrivate(B,ox,oz,rng){
   for(const [ax,u] of houses){
     const fl=rng()<0.4?2:1;
     const w=rand2(rng,5.4,6.4), d=rand2(rng,4.6,5.6);
-    const x=ax==='x'?ox+7.0:ox+u, z=ax==='x'?oz+u:oz+7.0;
+    // v125: фасад отодвинут от забора на ~1.4 м — между домом и палисадом газон
+    const x=ax==='x'?ox+5.78:ox+u, z=ax==='x'?oz+u:oz+5.78;
     const ry=ax==='x'?-Math.PI/2:0;
     withGround(x,z,()=>smallHouse(B,x,z,ry,w,d,fl,rng));
-    // гараж/сарай в глубине двора
-    if(rng()<0.55){
-      const gx=ax==='x'?ox+2.6:ox+u, gz=ax==='x'?oz+u:oz+2.6;
-      withGround(gx,gz,()=>{
-        push(B.solid,BOX,0x8a8a92,gx,1.1,gz,0,3.2,2.2,2.6);
-        push(B.solid,BOX,0x6a6a72,gx,2.25,gz,0,3.3,0.14,2.7);
-        push(B.solid,BOX,0x4a3222,gx,0.95,gz+1.32,0,1.4,1.9,0.06);   // v116: дверь сарая и окно — сарай больше не «глухой ящик»
-        push(B.emi,BOX,WARM,gx-1.12,1.6,gz+1.33,0,0.45,0.6,0.05);
-        push(B.emi,BOX,WARM,gx+1.61,1.6,gz,0,0.06,0.8,0.9);
-      });
-      aabb(B,gx,gz,1.7,1.4);
-    }
+    // v125: сараев/гаражей во дворе больше нет — это были «странные постройки
+    // размером с сарай», заслонявшие двор. Двор остаётся газоном с деревом и лавочкой.
     // палисадник: ёлочка или яблоня у дома, сугроб
     if(rng()<0.6){
       const tx=ax==='x'?ox+8.6:ox+u+3.2, tz=ax==='x'?oz+u-3.2:oz+8.6;
@@ -4112,7 +4132,10 @@ function buildPrivate(B,ox,oz,rng){
   if(rng()<0.35)withGround(ox-1.0,oz-5.4,()=>snowman(B,ox-1.0,oz-5.4,rng));
   // фонарик у калитки
   smallLamp(B,ox+8.4,oz+3.9);
-  regSpot(B,ox-3.0,oz-3.0,'yard',2.0,2.0);
+  // v125: точка «двора» перенесена на тротуар у калитки: внутри частного квартала
+  // навигация непроходима, и цель во дворе была недостижима.
+  regSpot(B,ox+11.0,oz-3.0,'yard',1.0,1.0);
+  regSpot(B,ox-3.0,oz+11.0,'yard',1.0,1.0);
 }
 
 function buildApart(B,ox,oz,ix,iz,rng){
@@ -5432,174 +5455,412 @@ function snapS(v){
 function stepTo(cur,tgt,step){const d=tgt-cur;return Math.abs(d)<=step?tgt:cur+Math.sign(d)*step;}
 
 // ═══════════════════ PEDESTRIANS ═══════════════════
-const PED_GEO={
-  leg:(()=>{const g=new THREE.CylinderGeometry(0.075,0.062,0.9,5);g.translate(0,-0.45,0);return g;})(),
-  pelvis:new THREE.BoxGeometry(0.38,0.26,0.26),
-  arm:(()=>{const g=new THREE.CylinderGeometry(0.05,0.045,0.62,5);g.translate(0,-0.31,0);return g;})(),
-  torso:new THREE.BoxGeometry(0.4,0.62,0.24),
-  coat:new THREE.BoxGeometry(0.46,0.55,0.3),
-  skirt:(()=>{const g=new THREE.ConeGeometry(0.34,0.85,7);g.translate(0,-0.42,0);return g;})(),
-  skirtShort:(()=>{const g=new THREE.ConeGeometry(0.3,0.42,7);g.translate(0,-0.21,0);return g;})(),
-  head:new THREE.SphereGeometry(0.135,7,6),
-  eye:new THREE.BoxGeometry(0.035,0.045,0.02),
-  hairCap:(()=>{const g=new THREE.SphereGeometry(0.15,7,5,0,TAU,0,Math.PI*0.55);return g;})(),
-  // v51: раньше hairBob был полным шаром r0.16 вокруг головы r0.135 — прячЬЛ ЛИЦО целиком («уродцы без лиц»);
-  // теперь сдвинут назад и сплюснут по Z — лицо открыто
-  hairBob:(()=>{const g=new THREE.SphereGeometry(0.16,7,6);g.scale(1,0.95,0.78);g.translate(0,-0.02,-0.05);return g;})(),
-  pony:(()=>{const g=new THREE.CylinderGeometry(0.05,0.02,0.35,5);g.translate(0,-0.17,0);return g;})(),
-  braid:(()=>{const g=new THREE.CylinderGeometry(0.045,0.03,0.55,5);g.translate(0,-0.27,0);return g;})(),
-  hatSanta:(()=>{const g=new THREE.ConeGeometry(0.16,0.3,7);return g;})(),
-  hatBrim:new THREE.CylinderGeometry(0.17,0.17,0.06,8),
-  hatBeanie:(()=>{const g=new THREE.SphereGeometry(0.155,7,5,0,TAU,0,Math.PI*0.5);return g;})(),
-  hatElf:(()=>{const g=new THREE.ConeGeometry(0.13,0.34,6);g.rotateZ(0.35);return g;})(),
-  crown:new THREE.CylinderGeometry(0.12,0.13,0.12,6),
-  scarf:new THREE.TorusGeometry(0.12,0.045,5,9),
-  beard:(()=>{const g=new THREE.SphereGeometry(0.11,6,5);g.scale(1,1.3,0.6);g.translate(0,-0.08,0.05);return g;})(),
-  coneBody:(()=>{const g=new THREE.ConeGeometry(0.34,1.1,8);g.translate(0,-0.55,0);return g;})(),
-  giftBody:new THREE.BoxGeometry(0.55,0.7,0.45),
-  antler:(()=>{const g=new THREE.CylinderGeometry(0.02,0.03,0.3,4);g.translate(0,0.15,0);return g;})(),
-  halo:new THREE.TorusGeometry(0.12,0.02,4,10),
-  star:(()=>{const g=new THREE.OctahedronGeometry(0.09);return g;})(),
+// v126: пешеходы — сочленённые модели. Скелет: таз → спина → шея → голова; спина → плечо → локоть →
+// кисть; таз → бедро → колено → стопа. Каждая «кость» — свой Group, детали кости слиты в один меш
+// с вершинными цветами (1 draw call на кость). Поэтому гнутся колени, локти, кисти и стопы, а не
+// только руки-палки, и у всех есть лицо: глаза со зрачками, брови, нос, рот.
+const PG={
+  box:new THREE.BoxGeometry(1,1,1),
+  sph:new THREE.SphereGeometry(0.5,10,8),
+  sph6:new THREE.SphereGeometry(0.5,7,6),
+  cyl:new THREE.CylinderGeometry(0.5,0.5,1,9),
+  cylA:new THREE.CylinderGeometry(0.5,0.4,1,9),    // шире сверху
+  cylB:new THREE.CylinderGeometry(0.4,0.5,1,9),    // шире снизу
+  cone:new THREE.ConeGeometry(0.5,1,9),
+  tor:new THREE.TorusGeometry(0.5,0.13,5,10),
+  dome:new THREE.SphereGeometry(0.5,9,7,0,TAU,0,Math.PI*0.58),
+};
+// v127: юбка и подол пальто — «колокол» по профилю (латэ), а не конус из точки на талии.
+// Верх колокола спрятан внутри корпуса (радиус = радиус низа корпуса), ниже он расходится
+// на бёдра и дальше идёт к подолу: раньше конус начинался точкой на талии, и таз с бёдрами
+// торчали сквозь юбку, а спереди был виден «клин» подкладки.
+const PED_BELL=new Map();
+// Профиль задан в метрах: талия (rt, спрятана в корпусе) → бёдра на высоте yH (rhip) →
+// прямая к подолу (rh). Высота бёдер фиксирована относительно талии, поэтому и короткое
+// пальто, и длинное платье расходятся на бёдрах в одном и том же месте.
+function pedBell(rt,rhip,rh,len,seg){
+  const key=rt.toFixed(4)+'|'+rhip.toFixed(4)+'|'+rh.toFixed(4)+'|'+len.toFixed(4)+'|'+seg;
+  let g=PED_BELL.get(key);
+  if(!g){
+    const yH=Math.min(0.12,len*0.45);
+    const p=[[rt,0],[rt+(rhip-rt)*0.55,-yH*0.5],[rhip,-yH]];
+    for(let i=1;i<=3;i++){const f=i/3;p.push([rhip+(rh-rhip)*f,-yH-(len-yH)*f]);}
+    const pts=[];
+    // точки профиля снизу вверх — так у латэ наружу смотрят нормали (как в примере three.js)
+    for(let i=p.length-1;i>=0;i--) pts.push(new THREE.Vector2(p[i][0],p[i][1]));
+    g=new THREE.LatheGeometry(pts,seg);
+    PED_BELL.set(key,g);
+  }
+  return g;
+}
+// Пропорции: взрослый и ребёнок. У ребёнка голова заметно больше относительно тела
+// (0.29 от роста против 0.215), короткие ноги и руки, узкие плечи.
+const PED_PRO={
+  adult:{hip:0.925,thigh:0.44,shin:0.42,ankle:0.065,torso:0.50,neck:0.075,headR:0.118,
+         shY:0.435,shX:0.185,up:0.29,fore:0.25,handLen:0.105,hipX:0.105,
+         footL:0.255,footW:0.10,bodyW:0.185,bodyD:0.125,legW:0.088,armW:0.052},
+  kid:{hip:0.595,thigh:0.27,shin:0.26,ankle:0.065,torso:0.31,neck:0.05,headR:0.145,
+       shY:0.265,shX:0.125,up:0.175,fore:0.155,handLen:0.08,hipX:0.078,
+       footL:0.195,footW:0.092,bodyW:0.152,bodyD:0.108,legW:0.076,armW:0.047},
 };
 const pedMatCache=new Map();
 function pmat(hex){let m=pedMatCache.get(hex);if(!m){m=new THREE.MeshLambertMaterial({color:hex});pedMatCache.set(hex,m);}return m;}
 function emat(hex){let m=pedMatCache.get('e'+hex);if(!m){m=new THREE.MeshBasicMaterial({color:hex});pedMatCache.set('e'+hex,m);}return m;}
-
+// светящаяся деталь (нимб, звезда): MAT_EMISSIVE ждёт вершинные цвета
+function glowGeo(geo,hex){
+  const g=geo.clone(),c=new THREE.Color(hex),n=g.attributes.position.count,a=new Float32Array(n*3);
+  for(let i=0;i<n;i++){a[i*3]=c.r;a[i*3+1]=c.g;a[i*3+2]=c.b;}
+  g.setAttribute('color',new THREE.BufferAttribute(a,3));
+  return g;
+}
 function makePed(rng,kid){
+  const pro=kid?PED_PRO.kid:PED_PRO.adult;
   const g=new THREE.Group();
-  const P={g};
+  const P={g:g,pro:pro,kid:!!kid,drop:0};
   const skin=pick(SKIN,rng);
   const cloth=pick(CLOTH,rng), cloth2=pick(CLOTH,rng);
   const kind=Math.floor(rng()*13);
-  let bareLegs=false, bareArms=false, dressColor=null, gc6=cloth2;
-  // v35: статичные части запекаются в 1-2 меша (solid/emissive), анимируемые (ноги/руки/юбка/шарф/
-  // хвост/косичка/конус/нимб) остаются отдельными Mesh — было ~13 draw calls на пешехода, стало ~6
-  const solid=[],emi=[];
-  const add=(geo,material,x,y,z)=>{const m=new THREE.Mesh(geo,material);m.position.set(x,y,z);g.add(m);return m;};
-  const S=(geo,c,x,y,z,sx,sy,sz,rx)=>pushRT(solid,geo,c,x,y,z,rx||0,0,0,sx,sy,sz);
-  const E=(geo,c,x,y,z,sx,sy,sz,rx)=>pushRT(emi,geo,c,x,y,z,rx||0,0,0,sx,sy,sz);
-  // ноги
-  const legMat=pmat(cloth2);
-  P.legL=add(PED_GEO.leg,legMat,0.11,0.9,0);
-  P.legR=add(PED_GEO.leg,legMat,-0.11,0.9,0);
-  // таз статичен (цвет назначается ниже, после выбора lm) — запекается в solid
-  // корпус по типу наряда
-  if(kind===0){ // пальто
-    S(PED_GEO.torso,cloth,0,1.1,0);
-    S(PED_GEO.coat,cloth,0,0.7,0);
-  } else if(kind===1){ // платье (иногда короткое и с открытыми плечами)
-    dressColor=pick([0xc43a5a,0xd46a9a,0x8a3ac4,0x2e6ac4,0xc43a3a,0x2e7a4a],rng);
-    const short=rng()<0.5;
-    bareLegs=short; bareArms=rng()<0.6;
-    S(PED_GEO.torso,dressColor,0,1.12,0);
-    P.skirt=add(short?PED_GEO.skirtShort:PED_GEO.skirt,pmat(dressColor),0,1.03,0);
-  } else if(kind===2){ // Санта
-    S(PED_GEO.torso,0xc43030,0,1.1,0);
-    S(PED_GEO.coat,0xc43030,0,0.7,0);
-    E(PED_GEO.beard,0xf0f0f0,0,1.45,0.1);
-    S(PED_GEO.hatSanta,0xc43030,0,1.68,0);
-    E(PED_GEO.hatBrim,0xf0f0f0,0,1.6,0);
-  } else if(kind===3){ // Снегурочка
-    dressColor=0x5a8ad4; bareArms=rng()<0.5;
-    S(PED_GEO.torso,0x5a8ad4,0,1.12,0);
-    P.skirt=add(PED_GEO.skirt,pmat(0x5a8ad4),0,1.03,0);
-    E(PED_GEO.crown,0xffd86a,0,1.68,0);
-    S(PED_GEO.braid,0xe8e4d8,0,1.5,-0.16);
-  } else if(kind===4){ // эльф
-    S(PED_GEO.torso,0x2e7a4a,0,1.1,0);
-    S(PED_GEO.coat,0x2e7a4a,0,0.7,0);
-    S(PED_GEO.hatElf,0x2e7a4a,0,1.66,0);
-    S(PED_GEO.hatBrim,0xd4c04a,0,1.58,0);
-  } else if(kind===5){ // костюм ёлки
-    P.cone=add(PED_GEO.coneBody,pmat(0x1e6a34),0,1.15,0);
-    S(PED_GEO.torso,0x1e6a34,0,1.28,0,0.75,0.4,0.75); // v52: плечи — без них руки торчат из воздуха
-    E(PED_GEO.star,0xffd86a,0,1.75,0);
-    bareLegs=true;
-  } else if(kind===6){ // костюм подарка
-    gc6=pick([0xc43a3a,0x2e6ac4,0x2e7a4a],rng);
-    S(PED_GEO.giftBody,gc6,0,1.05,0);
-    E(new THREE.BoxGeometry(0.6,0.1,0.5),0xffe9b0,0,1.05,0);
-    E(new THREE.BoxGeometry(0.1,0.75,0.5),0xffe9b0,0,1.05,0);
-    bareLegs=true;
-  } else if(kind===7){ // олень
-    S(PED_GEO.torso,0x7a5230,0,1.1,0);
-    S(PED_GEO.coat,0x7a5230,0,0.7,0);
-    S(PED_GEO.antler,0x4a3020,0.12,1.62,0);
-    S(PED_GEO.antler,0x4a3020,-0.12,1.62,0);
-    S(PED_GEO.scarf,0xc43a3a,0,1.36,0);
-  } else if(kind===8){ // ангел
-    dressColor=0xd8d2f0; bareArms=true; // v52: чистый белый сливался со снегом — тело «исчезало»
-    S(PED_GEO.torso,0xd8d2f0,0,1.12,0);
-    P.skirt=add(PED_GEO.skirt,pmat(0xd8d2f0),0,1.03,0);
-    P.halo=add(PED_GEO.halo,emat(0xffe9b0),0,1.72,0);
-    P.halo.rotation.x=Math.PI/2;
-  } else if(kind===10){ // Дед Мороз (синяя шуба)
-    S(PED_GEO.torso,0x3a5ac4,0,1.1,0);
-    S(PED_GEO.coat,0x3a5ac4,0,0.7,0);
-    E(PED_GEO.beard,0xf0f0f0,0,1.45,0.1);
-    S(PED_GEO.hatSanta,0x3a5ac4,0,1.68,0);
-    E(PED_GEO.hatBrim,0xf0f0f0,0,1.6,0);
-  } else if(kind===11){ // костюм снеговика
-    S(PED_GEO.torso,0xf0f4fa,0,1.1,0);
-    S(PED_GEO.coat,0xf0f4fa,0,0.7,0);
-    S(new THREE.BoxGeometry(0.07,0.07,0.03),0x22242e,0,0.9,0.17);
-    S(new THREE.BoxGeometry(0.07,0.07,0.03),0x22242e,0,0.74,0.17);
-    // v51: раньше шляпа снеговика лежала НА БОКУ (конус rotateZ/PI/2) — уродство; теперь чёрный цилиндр
-    S(PED_GEO.hatBrim,0x22242e,0,1.63,0);
-    S(PED_GEO.hatSanta,0x22242e,0,1.78,0,1.0,1.2,1.0);
-  } else if(kind===12){ // пряничный человечек
-    S(PED_GEO.torso,0x8a5a2e,0,1.1,0);
-    S(PED_GEO.coat,0x8a5a2e,0,0.7,0);
-    E(new THREE.BoxGeometry(0.07,0.07,0.03),0xfff2cc,0,0.9,0.17);
-    E(new THREE.BoxGeometry(0.07,0.07,0.03),0xfff2cc,0,0.74,0.17);
-    S(PED_GEO.scarf,0xf0f0f8,0,1.36,0);
-  } else { // свитер и джинсы
-    S(PED_GEO.torso,cloth,0,1.1,0);
-    S(PED_GEO.coat,cloth2,0,0.74,0);
-    if(rng()<0.5) S(PED_GEO.scarf,pick(CLOTH,rng),0,1.36,0);
+  const hairC=pick(HAIR,rng);
+  // ── скелет ──
+  const hips=new THREE.Group();hips.position.y=pro.hip;g.add(hips);P.hips=hips;
+  const spine=new THREE.Group();hips.add(spine);P.spine=spine;
+  const neck=new THREE.Group();neck.position.y=pro.torso;spine.add(neck);P.neck=neck;
+  const headB=new THREE.Group();headB.position.y=pro.neck;neck.add(headB);P.head=headB;
+  P.sh=[];P.el=[];P.wr=[];P.th=[];P.kn=[];P.an=[];
+  for(let s=0;s<2;s++){
+    const sx=s?-1:1;
+    const sh=new THREE.Group();sh.position.set(sx*pro.shX,pro.shY,0);spine.add(sh);P.sh.push(sh);
+    const el=new THREE.Group();el.position.y=-pro.up;sh.add(el);P.el.push(el);
+    const wr=new THREE.Group();wr.position.y=-pro.fore;el.add(wr);P.wr.push(wr);
+    const th=new THREE.Group();th.position.set(sx*pro.hipX,0,0);hips.add(th);P.th.push(th);
+    const kn=new THREE.Group();kn.position.y=-pro.thigh;th.add(kn);P.kn.push(kn);
+    const an=new THREE.Group();an.position.y=-pro.shin;kn.add(an);P.an.push(an);
   }
-  const bm={0:cloth,1:dressColor,2:0xc43030,3:0x5a8ad4,4:0x2e7a4a,5:0x1e6a34,6:gc6,7:0x7a5230,8:dressColor,9:cloth2,10:0x3a5ac4,11:0xf0f4fa,12:0x8a5a2e};
-  const lm=pmat(bm[kind]||cloth2);
-  P.legL.material=lm;P.legR.material=lm;
-  pushRT(solid,PED_GEO.pelvis,bm[kind]||cloth2,0,0.88,0,0,0,0);
-  // руки
-  const armMat=pmat(bareArms&&dressColor?dressColor:(kind===1&&bareArms?skin:cloth));
-  // v52: руки прижаты к корпусу (±0.26 -> ±0.22) — раньше торчали из воздуха у узких нарядов
-  P.armL=add(PED_GEO.arm,armMat,0.22,1.34,0);
-  P.armR=add(PED_GEO.arm,armMat,-0.22,1.34,0);
-  if(kind===6){ // v57: у подарка (коробка полуширина 0.275) плечи ±0.22 были ВНУТРИ коробки — руки не видны; выносим наружу и красим в цвет костюма
-    P.armL.position.x=0.35;P.armR.position.x=-0.35;
-    P.armL.material=pmat(gc6);P.armR.material=pmat(gc6);
+  // ── костюм: цвета и особенности по типу (идея прежняя, деталей больше) ──
+  let coatC=cloth, trouC=cloth2, sleeveC=null, handC=skin, shoeC=0x2a2a30;
+  let trimC=null, collarC=null, beltC=null, cuffC=null, btnC=null, scapC=null;
+  let skirtC=null, skirtLen=0, coatLen=0, hatBrim=0;
+  let bareLegs=false, bareArms=false, noBody=false;
+  let hat=0, hatC=null, beard=0, halo=0, wings=0, antlers=0, treeBody=0, giftC=null, snow=0;
+  let hairStyle=Math.floor(rng()*4);
+  if(kind===0){                       // пальто
+    coatLen=0.30; collarC=cloth2; beltC=0x3a2a22; btnC=0xe0cf9a; cuffC=cloth2;
+    hat=rng()<0.55?2:0; hatC=pick(CLOTH,rng); scapC=rng()<0.5?pick(CLOTH,rng):null;
+  }else if(kind===1){                 // платье
+    skirtC=pick([0xc43a5a,0xd46a9a,0x8a3ac4,0x2e6ac4,0xc43a3a,0x2e7a4a],rng);
+    coatC=skirtC; skirtLen=rng()<0.5?0.40:0.26;
+    bareLegs=rng()<0.45; bareArms=rng()<0.6;
+    trimC=0xf2f2f6; cuffC=trimC; collarC=trimC; btnC=0xf2f2f6;
+    if(rng()<0.6)hairStyle=3;else hairStyle=2;
+  }else if(kind===2){                 // Санта
+    coatC=0xc03030; trimC=0xf4f4f8; beltC=0x241410; beard=1; hat=1; hatC=0xc03030;
+    cuffC=0xf4f4f8; handC=0xf4f4f8; coatLen=0.26; hatBrim=1;
+  }else if(kind===3){                 // Снегурочка
+    coatC=0x5a8ad4; trimC=0xf4f6ff; coatLen=0.34; cuffC=trimC; handC=0xf4f6ff;
+    hat=4; hairStyle=3; shoeC=0xf0f0f6; btnC=0xffd86a; collarC=trimC;
+  }else if(kind===4){                 // эльф
+    coatC=0x2e7a4a; trimC=0xd4c04a; coatLen=0.22; cuffC=trimC; handC=0xd4c04a;
+    hat=3; hatC=0x2e7a4a; shoeC=0x7a4a24; beltC=0x3a2a1a;
+  }else if(kind===5){                 // костюм ёлки
+    treeBody=1; bareLegs=true; hat=0; hairStyle=rng()<0.5?0:2;
+  }else if(kind===6){                 // костюм подарка
+    giftC=pick([0xc43a3a,0x2e6ac4,0x2e7a4a],rng); bareLegs=true; noBody=true;
+    coatC=giftC; hat=0;
+  }else if(kind===7){                 // олень
+    coatC=0x7a5230; trouC=0x5a3c22; antlers=1; scapC=0xc43a3a; shoeC=0x3a2418;
+    handC=0x6a4a2c; hairStyle=rng()<0.5?0:1;
+  }else if(kind===8){                 // ангел
+    skirtC=0xdcd8f2; coatC=0xdcd8f2; skirtLen=0.42; bareArms=true;
+    halo=1; wings=1; hat=0; hairStyle=rng()<0.5?3:1; shoeC=0xf0f0f6;
+  }else if(kind===10){                // Дед Мороз (синяя шуба)
+    coatC=0x3a5ac4; trimC=0xf4f4f8; beard=1; hat=1; hatC=0x3a5ac4; cuffC=0xf4f4f8;
+    handC=0xf4f4f8; coatLen=0.28; beltC=0x241410; hatBrim=1;
+  }else if(kind===11){                // костюм снеговика
+    coatC=0xf0f4fa; trouC=0xf0f4fa; snow=1; hat=5; btnC=0x22242e; handC=0xf0f4fa;
+    scapC=0xc43a3a; shoeC=0x22242e; cuffC=0xd8dce6;
+  }else if(kind===12){                // пряничный человечек
+    coatC=0x8a5a2e; trouC=0x7a4a26; btnC=0xfff2cc; scapC=0xf0f0f8; handC=0x8a5a2e;
+    shoeC=0x5a3418; hairStyle=rng()<0.5?0:1;
+  }else{                              // свитер и джинсы
+    coatC=cloth; trouC=cloth2; scapC=rng()<0.5?pick(CLOTH,rng):null;
+    hat=rng()<0.5?2:0; hatC=pick(CLOTH,rng); cuffC=cloth2; collarC=cloth2;
   }
-  if(bareArms&&dressColor){P.armL.material=pmat(skin);P.armR.material=pmat(skin);}
-  // голова и причёска
-  S(PED_GEO.head,skin,0,1.52,0);
-  // v51: глаза — без них головы-шары читаются как уродцы
-  S(PED_GEO.eye,0x1a1a20,0.05,1.55,0.125);
-  S(PED_GEO.eye,0x1a1a20,-0.05,1.55,0.125);
-  const hc=pick(HAIR,rng);
-  const hairKind=Math.floor(rng()*4);
-  if(hairKind===0) S(PED_GEO.hairCap,hc,0,1.56,0);
-  else if(hairKind===1){S(PED_GEO.hairBob,hc,0,1.52,-0.02);}
-  else if(hairKind===2){S(PED_GEO.hairCap,hc,0,1.56,0);P.pony=add(PED_GEO.pony,pmat(hc),0,1.55,-0.14);}
-  else {S(PED_GEO.hairCap,hc,0,1.56,0);P.braidH=add(PED_GEO.braid,pmat(hc),0,1.5,-0.16);}
+  if(!sleeveC)sleeveC=(bareArms?skin:coatC);
+  if(bareLegs)trouC=skin;
+  if(giftC!==null){                   // коробка подарка шире корпуса — руки выносим наружу
+    P.sh[0].position.x=pro.bodyW*1.5;P.sh[1].position.x=-pro.bodyW*1.5;
+  }
+  // ── геометрия по костям ──
+  const T=[],HD=[],H=[];
+  const armB=[[],[]],foreB=[[],[]],handB=[[],[]],thighB=[[],[]],shinB=[[],[]],footB=[[],[]];
+  const tr=(L,geo,c,x,y,z,sx,sy,sz,rx,ry,rz)=>pushRT(L,geo,c,x,y,z,rx||0,ry||0,rz||0,
+    sx===undefined?1:sx,sy===undefined?1:sy,sz===undefined?1:sz);
+  const bw=pro.bodyW,bd=pro.bodyD,R=pro.headR,hy=R*1.02,es=kid?1.2:1.0;
+  // корпус
+  if(!noBody){
+    tr(T,PG.cylA,coatC,0,pro.torso*0.50,0, bw*2,pro.torso*1.02,bd*2);
+    tr(T,PG.sph,coatC,0,pro.torso*0.93,0, bw*2.02,bw*1.2,bd*2.02);      // плечевой пояс
+  }
+  tr(T,PG.cyl,trouC,0,-0.01,0, bw*1.46,0.16,bd*1.62);                   // таз — скруглённый: углы коробки торчали из юбки/пальто
+  tr(T,PG.cyl,skin,0,pro.torso+pro.neck*0.5,0, 0.11,pro.neck*1.2,0.10); // шея
+  if(collarC) tr(T,PG.tor,collarC,0,pro.torso-0.055,0, bw*2.02,bd*2.12,0.78,Math.PI/2);
+  if(beltC){
+    tr(T,PG.box,beltC,0,pro.torso*0.12,0, bw*2.06,0.07,bd*2.1);
+    tr(T,PG.box,0xd8c060,0,pro.torso*0.12,bd*1.06, 0.075,0.055,0.02);
+  }
+  if(btnC) for(let i=0;i<3;i++) tr(T,PG.sph6,btnC,0,pro.torso*(0.66-0.17*i),bd*0.95, 0.038,0.038,0.024); // v128: z=bd*0.95 — и верхняя, и нижняя пуговицы утоплены в корпус
+  // ── голова и лицо ──
+  tr(HD,PG.sph,skin,0,hy,0, R*1.9,R*2.14,R*1.96);                       // череп
+  tr(HD,PG.sph,skin,0,hy-R*0.52,R*0.22, R*1.34,R*1.06,R*1.34);          // подбородок/щёки
+  tr(HD,PG.sph,skin, R*0.95,hy+R*0.02,-R*0.04, R*0.44,R*0.58,R*0.30);   // уши
+  tr(HD,PG.sph,skin,-R*0.95,hy+R*0.02,-R*0.04, R*0.44,R*0.58,R*0.30);
+  if(!snow) tr(HD,PG.sph,skin,0,hy-R*0.10,R*0.92, R*0.34,R*0.38,R*0.42); // нос (у снеговика — морковка ниже)
+  for(let s=0;s<2;s++){
+    const sx=s?-1:1;
+    tr(HD,PG.sph,0xf7f8fb, sx*R*0.38,hy+R*0.10,R*0.90, R*0.36*es,R*0.46*es,R*0.26*es); // белок
+    tr(HD,PG.sph,0x15151c, sx*R*0.38,hy+R*0.08,R*1.01, R*0.19*es,R*0.25*es,R*0.15*es); // зрачок
+    tr(HD,PG.box,0x2a1c14, sx*R*0.38,hy+R*0.32,R*0.88, R*0.40,R*0.075,R*0.14, 0,0,-sx*0.16);// бровь — утоплена в лоб, не висит в воздухе
+  }
+  tr(HD,PG.box,0x8e3a44,0,hy-R*0.28,R*0.95, R*0.32,R*0.09,R*0.12);      // рот: лёгкая улыбка
+  tr(HD,PG.box,0x8e3a44, R*0.21,hy-R*0.22,R*0.92, R*0.13,R*0.09,R*0.12,0,0,0.55);
+  tr(HD,PG.box,0x8e3a44,-R*0.21,hy-R*0.22,R*0.92, R*0.13,R*0.09,R*0.12,0,0,-0.55);
+  if(kid){                                                              // румянец — сразу видно, что ребёнок
+    tr(HD,PG.sph,0xe09088, R*0.56,hy-R*0.26,R*0.70, R*0.34,R*0.22,R*0.14);
+    tr(HD,PG.sph,0xe09088,-R*0.56,hy-R*0.26,R*0.70, R*0.34,R*0.22,R*0.14);
+  }
+  // причёска
+  // v128: купол волос стилей 2/3 имел радиус по z 1.06R с центром по оси головы — закрывал
+  // лицо (глаза и рот были спрятаны за волосами, торчал только кончик носа). Купол сдвинут
+  // назад и сплющен по z, как у стиля 0: лицо открыто, затылок по-прежнему закрыт.
+  // Стиль 1: сфера волос была ниже макушки черепа (лысая точка сверху) — поднята и увеличена.
+  if(hairStyle===0) tr(HD,PG.dome,hairC,0,hy+R*0.06,-R*0.12, R*2.06,R*2.24,R*1.88);
+  else if(hairStyle===1) tr(HD,PG.sph,hairC,0,hy+R*0.08,-R*0.20, R*2.10,R*2.20,R*1.86);
+  else if(hairStyle===2){
+    tr(HD,PG.dome,hairC,0,hy+R*0.05,-R*0.12, R*2.08,R*2.25,R*1.88);
+    tr(HD,PG.cylB,hairC,0,hy-R*0.50,-R*0.92, R*0.5,R*1.5,R*0.5, 0.55,0,0);
+    tr(HD,PG.sph6,0xc43030,0,hy-R*1.18,-R*1.22, R*0.34,R*0.16,R*0.34);
+  }else{
+    tr(HD,PG.dome,hairC,0,hy+R*0.05,-R*0.12, R*2.08,R*2.25,R*1.88);
+    tr(HD,PG.cylB,hairC,0,hy-R*0.78,-R*0.72, R*0.44,R*1.7,R*0.44, 0.20,0,0);
+    tr(HD,PG.sph6,0xc43030,0,hy-R*1.50,-R*0.88, R*0.36,R*0.18,R*0.36);
+  }
   // головной убор
-  if(kind!==2&&kind!==3&&kind!==4&&kind!==10&&kind!==11&&rng()<0.55){
-    const hk=Math.floor(rng()*3);
-    if(hk===0){S(PED_GEO.hatSanta,pick([0xc43030,0x2e7a4a,0x8a3ac4],rng),0,1.7,0);E(PED_GEO.hatBrim,0xf0f0f0,0,1.62,0);}
-    else if(hk===1) S(PED_GEO.hatBeanie,pick([0xc43a3a,0x2e6ac4,0x2e7a4a,0xd4c04a],rng),0,1.6,0);
-    else S(PED_GEO.hatBrim,pick(CLOTH,rng),0,1.64,0);
+  // v128: «плашки» головных уборов (тор) имели абсолютную толщину по вертикали (sz=1.6/1.15/1.1,
+  // без масштаба R) — полоса высотой с голову закрывала лицо, глаза были внутри тора. Теперь
+  // вся плашка масштабируется через R и стоит над бровями. Помпоны были оторваны от вершины
+  // колпака (у эльфа — ещё и с противоположной от наклона стороны): колпаки вертикальные,
+  // помпон стоит ровно на вершине.
+  if(hat===1){                        // новогодний колпак
+    const hc=hatC||0xc03030;
+    if(hatBrim) tr(HD,PG.tor,trimC||0xf4f4f8,0,hy+R*0.62,0, R*1.7,R*1.7,R*1.54,Math.PI/2);
+    tr(HD,PG.cone,hc,0,hy+R*1.02,0, R*2.0,R*1.35,R*2.0);
+    tr(HD,PG.sph6,trimC||0xf4f4f8,0,hy+R*1.70,0, R*0.5,R*0.5,R*0.5);
+  }else if(hat===2){                  // вязаная шапка с помпоном
+    const hc=hatC||0x2e6ac4;
+    tr(HD,PG.sph6,hc,0,hy+R*0.52,0, R*2.14,R*1.6,R*2.14);
+    tr(HD,PG.tor,hc,0,hy+R*0.55,0, R*2.1,R*2.1,R*1.38,Math.PI/2);
+    tr(HD,PG.sph6,0xf0f0f4,0,hy+R*1.34,0, R*0.62,R*0.62,R*0.62);
+  }else if(hat===3){                  // колпак эльфа
+    tr(HD,PG.cone,hatC||0x2e7a4a,0,hy+R*1.0,0, R*2.2,R*1.7,R*2.2);
+    tr(HD,PG.sph6,0xd4c04a,0,hy+R*1.87,0, R*0.34,R*0.34,R*0.34);
+    tr(HD,PG.tor,0xd4c04a,0,hy+R*0.55,0, R*1.8,R*1.8,R*1.38,Math.PI/2);
+  }else if(hat===4){                  // кокошник Снегурочки
+    tr(HD,PG.cylB,0xffd86a,0,hy+R*0.62,0, R*2.0,R*0.16,R*2.0);
+    for(let i=0;i<5;i++){
+      const a=-0.9+i*0.45;
+      tr(HD,PG.cone,0xffd86a, Math.sin(a)*R*1.0,hy+R*0.72,Math.cos(a)*R*0.98, R*0.30,R*0.7,R*0.30);
+    }
+  }else if(hat===5){                  // цилиндр снеговика
+    tr(HD,PG.cyl,0x22242e,0,hy+R*1.05,0, R*1.7,R*0.9,R*1.7);
+    tr(HD,PG.cyl,0x22242e,0,hy+R*0.60,0, R*2.3,0.07,R*2.3);
   }
-  // шарф (анимируемый вариант — отдельный меш)
-  if(kind!==7&&kind!==12&&rng()<0.45){
-    P.scarfM=add(PED_GEO.scarf,pmat(pick([0xc43a3a,0x2e6ac4,0xd4c04a,0x2e7a4a],rng)),0,1.38,0);
-    P.scarfM.rotation.x=Math.PI/2;
+  if(beard){                          // борода с усами
+    tr(HD,PG.sph,0xf4f4f8,0,hy-R*0.62,R*0.40, R*1.55,R*1.45,R*1.15);
+    tr(HD,PG.sph,0xf4f4f8,0,hy-R*0.30,R*0.86, R*1.05,R*0.50,R*0.45);
   }
-  if(solid.length)g.add(new THREE.Mesh(mergeGeos(solid),MAT_SOLID));
-  if(emi.length)g.add(new THREE.Mesh(mergeGeos(emi),MAT_EMISSIVE));
-  const s=kid?rand2(rng,0.55,0.68):rand2(rng,0.92,1.08);
-  g.scale.setScalar(s);
+  if(wings) for(let s=0;s<2;s++){const sx=s?-1:1;
+    for(let f=0;f<3;f++){const k=f-1;
+      tr(T,PG.sph6,0xf2f5ff, sx*bw*(0.92+k*0.30),pro.torso*(0.78+Math.abs(k)*0.06),-bd*(1.06+0.10*Math.abs(k)),
+         bw*(1.10-Math.abs(k)*0.22),pro.torso*(0.52-Math.abs(k)*0.10),0.045,
+         0.05,sx*(0.34+Math.abs(k)*0.22),sx*(0.14+Math.abs(k)*0.10));
+    }
+  }
+  if(antlers) for(let s=0;s<2;s++){const sx=s?-1:1;
+    // v128: боковые отростки висели в воздухе (основной ствол заканчивался в (0.40R, 1.46R),
+    // а отростки стояли в (0.95R/0.28R, 1.70R)). Отростки посажены ровно на вершину ствола
+    // и расходятся из неё вилкой: наружу (rz=-sx*0.50) и внутрь (rz=sx*0.35).
+    tr(HD,PG.cylB,0x4a3020, sx*R*0.50,hy+R*1.00,0, R*0.20,R*0.95,R*0.20, 0,0,sx*0.22);
+    tr(HD,PG.cylB,0x4a3020, sx*R*0.528,hy+R*1.704,0, R*0.15,R*0.55,R*0.15, 0,0,-sx*0.50);
+    tr(HD,PG.cylB,0x4a3020, sx*R*0.327,hy+R*1.651,0, R*0.13,R*0.40,R*0.13, 0,0,sx*0.35);
+  }
+  if(treeBody){                       // ёлка: три яруса веток и игрушки
+    tr(T,PG.cone,0x1e6a34,0,pro.torso*0.55,0, bw*3.1,pro.torso*1.2,bd*2.7);
+    tr(T,PG.cone,0x25743a,0,pro.torso*0.85,0, bw*2.35,pro.torso*0.85,bd*2.05);
+    tr(T,PG.cone,0x2c8444,0,pro.torso*1.10,0, bw*1.6,pro.torso*0.6,bd*1.4);
+    for(let i=0;i<7;i++){
+      const a=i*0.9,hh=pro.torso*(0.32+0.075*(i%5));
+      tr(T,PG.sph6,[0xc43030,0xd4c04a,0x2e6ac4,0xf0f0f8][i%4],
+         Math.cos(a)*bw*1.15,hh,Math.sin(a)*bd*1.05, 0.058,0.058,0.058);
+    }
+  }
+  if(giftC!==null){                   // подарок: коробка с лентами и бантом
+    tr(T,PG.box,giftC,0,pro.torso*0.55,0, bw*2.45,pro.torso*1.2,bd*2.2);
+    tr(T,PG.box,0xffe9b0,0,pro.torso*0.55,0, bw*2.50,pro.torso*0.15,bd*2.26);
+    tr(T,PG.box,0xffe9b0,0,pro.torso*0.55,0, bw*0.34,pro.torso*1.24,bd*2.26);
+    tr(T,PG.box,0xffe9b0,0,pro.torso*1.16,0, bw*0.5,0.12,bd*0.7);
+  }
+  if(snow){                           // снеговик: пуговицы и морковка
+    for(let i=0;i<3;i++) tr(T,PG.sph6,0x22242e,0,pro.torso*(0.72-0.22*i),bd*1.05, 0.05,0.05,0.03);
+    tr(HD,PG.cone,0xe07020,0,hy-R*0.10,R*0.98, R*0.34,R*0.95,R*0.34, Math.PI/2,0,0);
+  }
+  if(kind===12){                      // пряничный: глазурь
+    tr(T,PG.box,0xfff2cc,0,pro.torso*0.86,0, bw*2.0,0.045,bd*2.02);
+    tr(T,PG.box,0xfff2cc,0,pro.torso*0.55,0, bw*2.02,0.04,bd*1.98);
+  }
+  if(scapC){                          // шарф с двумя свисающими концами
+    tr(T,PG.tor,scapC,0,pro.torso+0.02,0, bw*2.15,bd*2.25,1.15,Math.PI/2);
+    tr(T,PG.box,scapC, bw*0.42,pro.torso*0.66,bd*1.12, 0.08,0.26,0.05, 0,0,0.10);
+    tr(T,PG.box,scapC, bw*0.42,pro.torso*0.44,bd*1.12, 0.075,0.20,0.05, 0,0,-0.06);
+  }
+  // подол/юбка — колокол от талии (верх спрятан в корпусе), «дышит» на ходу
+  // v128: верх колокола прятали по ширине корпуса (bw), но корпус уже по глубине (bd) — поэтому
+  // обрез колокола торчал спереди и сзади на талии полкой. База — по глубине: верх полностью
+  // внутри корпуса и спереди, и сзади, а видимый низ колокола не меняется.
+  const bellTop=0.4*bd*2*0.97;   // радиус низа корпуса по глубине: верх колокола уходит внутрь него
+  if(coatLen>0){
+    const rH=bw*1.20, Lc=coatLen+0.08;
+    tr(H,pedBell(bellTop,bw*1.07,rH,Lc,14),coatC,0,0,0, 1,1,0.95);
+    tr(H,PG.cyl,trimC||coatC,0,-Lc+0.006,0, rH*2.04,0.05,rH*1.94);      // обшлаг по подолу
+  }
+  if(skirtLen>0){
+    const rH=bw*1.66, Ls=skirtLen+0.08;
+    tr(H,pedBell(bellTop,bw*1.07,rH,Ls,14),skirtC||coatC,0,0,0, 1,1,0.95);
+  }
+  // ── руки: плечо → локоть → кисть ──
+  const AW=pro.armW;
+  for(let s=0;s<2;s++){
+    const sx=s?-1:1,upL=armB[s],foL=foreB[s],haL=handB[s];
+    tr(upL,PG.sph6,sleeveC,0,0,0, AW*2.3,AW*2.3,AW*2.3);                 // плечевой сустав
+    tr(upL,PG.cylA,sleeveC,0,-pro.up*0.5,0, AW*2,pro.up*1.04,AW*2);
+    tr(foL,PG.sph6,sleeveC,0,0,0, AW*2.0,AW*2.0,AW*2.0);                 // локоть
+    tr(foL,PG.cylB,sleeveC,0,-pro.fore*0.48,0, AW*1.86,pro.fore*0.96,AW*1.9);
+    tr(foL,PG.cylB,cuffC||sleeveC,0,-pro.fore*0.92,0, AW*2.0,pro.fore*0.16,AW*2.05);
+    tr(haL,PG.sph6,handC,0,-pro.handLen*0.42,0, AW*1.8,pro.handLen*1.15,AW*1.55);     // ладонь
+    tr(haL,PG.sph6,handC,-sx*AW*0.78,-pro.handLen*0.30,pro.handLen*0.16,
+       AW*0.9,pro.handLen*0.55,AW*0.8);                                   // большой палец
+  }
+  // ── ноги: бедро → колено → стопа ──
+  const LW=pro.legW;
+  for(let s=0;s<2;s++){
+    const thL=thighB[s],shL=shinB[s],ftL=footB[s];
+    tr(thL,PG.cylA,trouC,0,-pro.thigh*0.5,0, LW*2,pro.thigh*1.04,LW*2.15);
+    tr(thL,PG.sph6,trouC,0,-pro.thigh*0.97,0, LW*1.9,LW*1.7,LW*2.0);
+    tr(shL,PG.sph6,trouC,0,0,0, LW*1.95,LW*1.9,LW*2.0);                  // колено
+    tr(shL,PG.cylB,trouC,0,-pro.shin*0.42,0, LW*1.86,pro.shin*0.86,LW*1.95);
+    tr(shL,PG.cylB,shoeC,0,-pro.shin*0.86,0, LW*1.9,pro.shin*0.3,LW*2.0);// голенище
+    tr(ftL,PG.box,shoeC,0,-pro.ankle*0.42,pro.footL*0.24, pro.footW*2,pro.ankle*0.9,pro.footL);
+    tr(ftL,PG.box,0x1c1c20,0,-pro.ankle*0.86,pro.footL*0.24, pro.footW*2.06,pro.ankle*0.28,pro.footL*1.02);
+    tr(ftL,PG.sph6,shoeC,0,-pro.ankle*0.5,pro.footL*0.72, pro.footW*1.9,pro.ankle*0.8,pro.footW*1.2);
+  }
+  // ── сборка мешей ──
+  const mk=(L,parent,mat)=>{if(!L.length)return null;const m=new THREE.Mesh(mergeGeos(L),mat||MAT_SOLID);parent.add(m);return m;};
+  // подол вращается вокруг талии (не вокруг таза), иначе при наклоне верх юбки вылезает
+  const waist=new THREE.Group();waist.position.y=0.10;hips.add(waist);P.waist=waist;
+  mk(T,spine); mk(HD,headB); P.skirt=mk(H,waist,MAT_CLOTH);
+  P.mArm=[];P.mFore=[];P.hands=[];P.mTh=[];P.mShin=[];P.feet=[];
+  for(let s=0;s<2;s++){
+    P.mArm.push(mk(armB[s],P.sh[s]));
+    P.mFore.push(mk(foreB[s],P.el[s]));
+    P.hands.push(mk(handB[s],P.wr[s]));
+    P.mTh.push(mk(thighB[s],P.th[s]));
+    P.mShin.push(mk(shinB[s],P.kn[s]));
+    P.feet.push(mk(footB[s],P.an[s]));
+  }
+  if(halo){                           // нимб
+    const hm=new THREE.Mesh(glowGeo(PG.tor,0xffe9a0),MAT_EMISSIVE);
+    // v128: sz=1.6 без масштаба R давал тору вертикальную толщину 0.21 м — нимб был толстым
+    // «барабаном» вместо тонкого кольца. Толщина — через R, как у остальных колец.
+    hm.scale.set(R*1.7,R*1.7,R*1.15);hm.position.set(0,hy+R*1.75,0);hm.rotation.x=Math.PI/2;
+    headB.add(hm);P.halo=hm;
+  }
+  if(treeBody){                       // звезда на макушке ёлки
+    const sm=new THREE.Mesh(glowGeo(new THREE.OctahedronGeometry(0.5),0xffe070),MAT_EMISSIVE);
+    sm.scale.setScalar(R*1.0);sm.position.set(0,hy+R*1.16,0);headB.add(sm);P.star=sm;
+  }
+  const sc=kid?rand2(rng,0.82,0.94):rand2(rng,0.92,1.06);
+  g.scale.setScalar(sc);
+  P.s=sc;P.legLen=(pro.thigh+pro.shin)*sc;
   return P;
+}
+// дальний LOD: кисти, стопы и мелкие украшения убираем (минус 4-6 draw calls на пешехода)
+function pedLod(p,far){
+  const P=p.P;
+  for(let s=0;s<2;s++){
+    if(P.hands[s])P.hands[s].visible=!far;
+    if(P.feet[s])P.feet[s].visible=!far;
+  }
+  if(P.halo)P.halo.visible=!far;
+  if(P.star)P.star.visible=!far;
+}
+// ── Поза: гнутся колени, локти, кисти и стопы; таз приседает на длину шага ──
+function pedPose(p,sk,still,s1,c1,now){
+  const P=p.P,pro=P.pro;
+  if(sk){                             // катание: ноги врозь, колени согнуты, руки в стороны
+    for(let s=0;s<2;s++){
+      const sx=s?-1:1;
+      P.th[s].rotation.set(0.12,0,sx*0.20);
+      P.kn[s].rotation.x=0.30;
+      P.an[s].rotation.x=-0.40;
+      P.sh[s].rotation.set(0.05,0,sx*0.95);
+      P.el[s].rotation.x=-0.40;
+      P.wr[s].rotation.x=-0.12;
+    }
+    P.spine.rotation.set(0.14,0,0);P.hips.rotation.set(0,0,0);
+    P.head.rotation.set(-0.06,0,0);
+    P.drop=0.02;
+    return;
+  }
+  if(still){                          // стоит: дыхание, руки вдоль тела, лёгкий поворот головы
+    const br=Math.sin(now*0.0016+p.wob)*0.022;
+    for(let s=0;s<2;s++){
+      const sx=s?-1:1;
+      P.th[s].rotation.set(0.02,0,sx*0.03);
+      P.kn[s].rotation.x=0.07;
+      P.an[s].rotation.x=-0.09;
+      P.sh[s].rotation.set(0.03,0,sx*(0.075+br));
+      P.el[s].rotation.x=-0.18-br*2;
+      P.wr[s].rotation.x=-0.06;
+    }
+    P.spine.rotation.set(0.02+br,0,0);P.hips.rotation.set(0,0,0);
+    P.head.rotation.set(0.02,Math.sin(now*0.0006+p.wob)*0.14,-0.02);
+    P.drop=0;
+    return;
+  }
+  // шаг: бёдра и плечи в противофазе, колено сгибается в переносе, стопа держится горизонтально
+  // v127: в юбке и пальто шаг короче — иначе колено выходит сквозь подол
+  const A=(p.kid?0.62:0.48)*(P.skirt?0.62:1), Aa=(p.kid?0.52:0.36)*(P.skirt?0.85:1), K=p.kid?1.3:1.0, t=p.t;
+  let vmax=0;
+  for(let s=0;s<2;s++){
+    const sx=s?-1:1, ph=t+(s?Math.PI:0), sw=Math.sin(ph);
+    const thigh=-A*sw;
+    const knee=0.08+K*0.92*Math.pow(Math.max(0,Math.cos(ph-0.25)),2);
+    P.th[s].rotation.set(thigh,0,sx*0.02);
+    P.kn[s].rotation.x=knee;
+    P.an[s].rotation.x=-(thigh+knee)*0.85+0.16*Math.max(0,-Math.cos(ph));
+    P.sh[s].rotation.set(Aa*sw,0,sx*(0.075+0.05*Math.abs(sw)));
+    P.el[s].rotation.x=-(0.20+0.50*Math.max(0,-sw));
+    P.wr[s].rotation.x=-0.08-0.10*Math.max(0,-sw);
+    const v=pro.thigh*Math.cos(thigh)+pro.shin*Math.cos(thigh+knee);
+    if(v>vmax)vmax=v;
+  }
+  P.drop=(pro.thigh+pro.shin)-vmax;    // таз опускается ровно настолько, насколько «съел» шаг
+  P.hips.rotation.set(0,0.10*c1,0);
+  P.spine.rotation.set(0.05,-0.16*c1,-0.03*c1);
+  P.head.rotation.set(-0.02-0.02*Math.cos(2*t),0.11*c1,0);
+  if(P.skirt){
+    P.skirt.rotation.x=-0.04*Math.max(0,Math.sin(t));
+    P.skirt.rotation.z=0.05*c1;
+  }
 }
 const peds=[];
 // LOD ИИ пешеходов: far — радиус заморозки (дальше тумана, невидим — ИИ и анимация отключены),
@@ -6154,7 +6415,7 @@ function navPump(){
       p.path=null;p.noPath=(p.noPath||0)+1;
       p.bad={x:g.x,z:g.z,t:40,r:3};
       pedReleaseClaim(p);
-      p.stage='stand';p.standLeft=0.5+Math.random()*0.9;p.goal=null;p.spd=0;
+      p.stage='stand';p.standLeft=0.25+Math.random()*0.45;p.goal=null;p.spd=0;
       p.paceT=0;p.revN=0;p.paceX0=p.px;p.paceZ0=p.pz;
     }
   }
@@ -6196,6 +6457,9 @@ function pickGoalSpot(px,pz,exc,bad,self){
     let tot=0;const ws=[];
     for(const s of list){
       if(exc&&Math.abs(s.x-exc.x)<1&&Math.abs(s.z-exc.z)<1)continue;
+      // v125: точка должна стоять на проходимой поверхности. Иначе (двор частного дома,
+      // внутренность квартала) маршрут всегда падал, и пешеход стоял в цикле «цель-отказ».
+      if(!navWalk(s.x,s.z))continue;
       // v123: на каток — не больше RINK_MAX человек одновременно (считая и тех, кто туда идёт),
       // и не сразу после того, как с него ушёл
       if(s.k==='rink'){
@@ -6237,11 +6501,31 @@ function pickGoalSpot(px,pz,exc,bad,self){
 }
 
 // ── Желание нового маршрута ──
+// v125: если поблизости нет свободных точек-целей (частный сектор, окраины, парк),
+// пешеход больше НЕ встаёт — он идёт в случайную проходимую точку неподалёку.
+// Именно отсутствие целей давало «массовые остановки»: в частном секторе на квартал
+// приходится одна точка, и до 58 % времени люди стояли без маршрута.
+function navRandPoint(px,pz,minR,maxR){
+  for(let i=0;i<26;i++){
+    const a=Math.random()*TAU, r=minR+Math.random()*(maxR-minR);
+    const x=px+Math.cos(a)*r, z=pz+Math.sin(a)*r;
+    if(!navGoalOk(x,z))continue;
+    if(!navWalk(x,z)||navBlocked(x,z,0.45))continue;
+    return {x:x,z:z,k:'walk',r:1.0,w:1};
+  }
+  return null;
+}
 function pedNewGoal(p){
   pedReleaseClaim(p);
-  const s=pickGoalSpot(p.px,p.pz,p.goal,p.bad,p);
-  if(!s){p.goal=null;p.stage='stand';p.standLeft=0.6+Math.random()*0.8;p.spd=0;p.path=null;return;}
-  p.goal=s;p.goalKey=goalKeyOf(s);goalClaims.set(p.goalKey,p);
+  let s=null,wander=false;
+  // v125: маршрут уже срывался — берём ближнюю прогулочную точку, а не снова «витрину»
+  if((p.noPath||0)>=1){s=navRandPoint(p.px,p.pz,5,22);wander=!!s;}
+  if(!s)s=pickGoalSpot(p.px,p.pz,p.goal,p.bad,p);
+  if(!s){s=navRandPoint(p.px,p.pz,6,30);wander=!!s;}
+  if(!s){p.goal=null;p.wander=0;p.stage='stand';p.standLeft=0.4+Math.random()*0.6;p.spd=0;p.path=null;return;}
+  p.goal=s;p.wander=wander?1:0;
+  p.goalKey=wander?null:goalKeyOf(s);
+  if(!wander)goalClaims.set(p.goalKey,p);
   p.stage='go';p.repaths=0;p.waitT=0;p.stuckT=0;p.jamT=0;p.spd=0;
   p.path=null;p.pi=0;p.noPath=0;p.yieldT=0;p.blockT=0;
   p.paceT=0;p.revN=0;p.paceX0=p.px;p.paceZ0=p.pz;
@@ -6511,6 +6795,8 @@ function pedAI(p,dt){
   if(last&&d<0.7){
     // пришли: стоим у цели 4–16 с, в толпе — чуть меньше
     p.stage='stand';
+    // v125: на «прогулке» (цель — просто точка на тротуаре) не стоим, сразу идём дальше
+    if(p.wander){p.standLeft=0.15+Math.random()*0.55;p.spd=0;p.path=null;p.pi=0;return;}
     let crowd=0;
     if(p.goal)for(const q of peds){
       if(q===p)continue;
@@ -6711,8 +6997,8 @@ function updatePeds(dt){
       const vis=p.pd2<cr2;
       if(p.P.g.visible!==vis)p.P.g.visible=vis;
       if(vis&&p.pd2>1225){
-        if(!p.lodFar){p.lodFar=1;if(p.P.pony)p.P.pony.visible=false;if(p.P.braidH)p.P.braidH.visible=false;if(p.P.scarfM)p.P.scarfM.visible=false;if(p.P.halo)p.P.halo.visible=false;}
-      }else if(vis&&p.lodFar){p.lodFar=0;if(p.P.pony)p.P.pony.visible=true;if(p.P.braidH)p.P.braidH.visible=true;if(p.P.scarfM)p.P.scarfM.visible=true;if(p.P.halo)p.P.halo.visible=true;}
+        if(!p.lodFar){p.lodFar=1;pedLod(p,true);}
+      }else if(vis&&p.lodFar){p.lodFar=0;pedLod(p,false);}
     }
     if(AI.far&&p.pd2>far2){
       // v70: дальний пешеход не анимируется, но обязан стоять на земле своего места
@@ -6740,29 +7026,11 @@ function updatePeds(dt){
     }
     if(!still)p.t+=dt*p.spd*(p.kid?4.4:3.4);
     const s1=Math.sin(p.t),c1=Math.cos(p.t);
-    if(sk){
-      // v123: на льду шаг «замирает» — фиксированная поза катания (ноги врозь, руки в стороны),
-      // а движение идёт по инерции (pedSkate)
-      if(p.P.legL){p.P.legL.rotation.x=0.10;p.P.legR.rotation.x=-0.10;
-        p.P.legL.rotation.z=0.16;p.P.legR.rotation.z=-0.16;}
-      if(p.P.armL){p.P.armL.rotation.x=-0.16;p.P.armR.rotation.x=0.16;
-        p.P.armL.rotation.z=0.55;p.P.armR.rotation.z=-0.55;}
-    }else{
-      const legA=still?0:(p.kid?0.62:0.45),armA=still?0:(p.kid?0.75:0.4);
-      if(p.P.legL){p.P.legL.rotation.x=s1*legA;p.P.legR.rotation.x=-s1*legA;
-        p.P.legL.rotation.z=0;p.P.legR.rotation.z=0;}
-      if(p.P.armL){p.P.armL.rotation.x=-s1*armA;p.P.armR.rotation.x=s1*armA;
-        p.P.armL.rotation.z=0;p.P.armR.rotation.z=0;}
-      p.P.g.rotation.x=0;
-    }
-    if(p.kid)p.P.g.rotation.z=s1*0.06;
-    if(p.P.skirt){p.P.skirt.rotation.x=c1*0.07;p.P.skirt.rotation.z=s1*0.05;}
-    if(p.P.scarfM)p.P.scarfM.position.y=1.38+Math.abs(c1)*0.02;
-    if(p.P.pony)p.P.pony.rotation.x=c1*0.15;
-    if(p.P.braidH)p.P.braidH.rotation.x=c1*0.12;
-    if(p.P.cone)p.P.cone.rotation.z=c1*0.05;
-    if(p.P.halo)p.P.halo.position.y=1.72+Math.abs(s1)*0.015;
-    p.P.g.position.y=walkSurfY(p.px,p.pz)+(sk?0:Math.abs(c1)*0.02+(p.kid?Math.abs(s1)*0.07:0));
+    // v126: сочленённая поза — колени, локти, кисти, стопы; таз приседает на длину шага
+    if(p.P.g.rotation.x!==0)p.P.g.rotation.x=0;
+    pedPose(p,sk,still,s1,c1,now);
+    p.P.g.rotation.z=p.kid&&!still?s1*0.05:0;
+    p.P.g.position.y=walkSurfY(p.px,p.pz)-(p.P.drop||0)*p.P.s;
     if(p.pd2>PED_NAV_R*PED_NAV_R){pedReleaseClaim(p);scene.remove(p.P.g);p.dead=true;peds.splice(i,1);}
   }
   // мягкое расталкивание пешеходов (стоящих не толкаем вбок — они просто расходятся)
