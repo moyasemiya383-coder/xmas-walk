@@ -69,6 +69,7 @@
     <div class="row"><span>Точечные света в кадре</span><input type="range" min="0" max="8" step="2" data-k="lightN"/><span class="val" data-for="lightN">6</span></div>
     <div class="row"><span>Пешеходы, %</span><input type="range" min="0" max="100" step="10" value="100" data-k="pedN"/><span class="val" data-for="pedN">100%</span></div>
     <div class="row"><span>Дальняя геометрия</span><div class="switch" data-k="farGeo"></div></div>
+    <button class="close" id="btnAutoCfg" style="background:linear-gradient(180deg,#7a4fc4,#553a96);color:#f6e7b8;">⚡ Автонастройка</button>
     <button class="close" id="closeModal">Готово</button>
   </div>
 </div>
@@ -341,9 +342,12 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v129';
+const GAME_VERSION='v130';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
-try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
+let savedRaw=null;
+try{savedRaw=localStorage.getItem(LS_KEY);}catch(e){}
+if(savedRaw)try{Object.assign(CFG,JSON.parse(savedRaw));}catch(e){}
+const FIRST_RUN=!savedRaw; // v130: первый запуск — конфигурируем устройство автоматически
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
 // Направление всех ползунков единое: вправо = больше/лучше (разрешение выше, дальность дальше).
 // resIdx: 0=HD(720) 1=2K(1080) 2=4K(2160); distIdx: 0=Близко … 2=Далеко; ИИ пешеходов привязан к ползунку «Пешеходы», авто — всегда на полную
@@ -361,7 +365,60 @@ if(CFG.lightN===undefined)CFG.lightN=WEAK_DEV?4:6;
 // фонарики в переулках. Старое сохранение (12) подрезаем до нового максимума.
 if(CFG.lightN>8)CFG.lightN=8;
 if(CFG.pedN===undefined)CFG.pedN=100;
-// Плотность авто и ИИ авто управляемых ползунков больше не имеют — всегда максимум (см. CAR_CAP и AI_CAR[2])
+// ═══════════════════ АВТОНАСТРОЙКА (v130) ═══════════════════
+// Три профиля качества. На первом запуске профиль выбирается по устройству
+// (ядра, device-пиксели экрана), а если игра уже работала и FPS измерен — по FPS.
+// Кнопка «Автонастройка» внизу настроек пересчитывает профиль в любой момент.
+const AUTO_PROFILES=[
+  {name:'Эконом',resIdx:0,distIdx:0,lightN:2,pedN:30,farGeo:false},
+  {name:'Средний',resIdx:0,distIdx:1,lightN:4,pedN:60,farGeo:true},
+  {name:'Максимум',resIdx:1,distIdx:2,lightN:6,pedN:100,farGeo:true},
+];
+let autoLevel=2,userCfgTouch=false,fpsMeasured=false;
+function detectAutoLevel(){
+  const cores=navigator.hardwareConcurrency||4;
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  const px=innerWidth*innerHeight*dpr; // device-пиксели экрана
+  let score=0;
+  if(cores>=8)score+=2;else if(cores>=4)score+=1;
+  if(px<1200000)score+=1;              // малый экран — запас по fill rate
+  else if(px>3700000)score-=2;         // 4K/TV — буфер и так огромный
+  if(dpr<=1)score+=1;
+  let lvl=score>=3?2:score>=1?1:0;
+  if(cores<=4)lvl=Math.min(lvl,1);     // 4 ядра — не «Максимум»: fill rate и ИИ всё ещё тяжёлые
+  if(cores<=2)lvl=0;                   // совсем слабое железо — только «Эконом»
+  return lvl;
+}
+function applyAutoProfile(lvl){
+  autoLevel=clamp(lvl,0,2);
+  const p=AUTO_PROFILES[autoLevel];
+  CFG.resIdx=p.resIdx;CFG.distIdx=p.distIdx;CFG.lightN=p.lightN;CFG.pedN=p.pedN;CFG.farGeo=p.farGeo;
+  CFG.resVer=5;                       // не триггерить миграцию старых процентов при следующем запуске
+  applySettings();                    // applySettings сам синхронизирует всю разметку
+  saveCFG();
+  return p.name;
+}
+if(FIRST_RUN){                        // значения по умолчанию перезаписываем профилем устройства
+  autoLevel=detectAutoLevel();
+  const p=AUTO_PROFILES[autoLevel];
+  CFG.resIdx=p.resIdx;CFG.distIdx=p.distIdx;CFG.lightN=p.lightN;CFG.pedN=p.pedN;CFG.farGeo=p.farGeo;
+  CFG.resVer=5;
+}
+// Полная синхронизация разметки настроек с CFG: переключатели, все ползунки и их метки.
+// Нужна после автонастройки — applySettings раньше трогал только pedN/resIdx/lightN.
+function syncSettingsUI(){
+  document.querySelectorAll('.switch[data-k]').forEach(sw=>sw.classList.toggle('on',!!CFG[sw.dataset.k]));
+  document.querySelectorAll('input[type=range][data-k]').forEach(r=>{
+    const k=r.dataset.k;
+    if(+r.value!==CFG[k])r.value=CFG[k];
+    const v=document.querySelector('.val[data-for="'+k+'"]');
+    if(!v)return;
+    v.textContent=k==='resIdx'?RES_PRESETS[clamp(nnz(CFG.resIdx,0),0,2)].label
+      :k==='distIdx'?['Близко','Средне','Далеко'][clamp(nnz(CFG.distIdx,0),0,2)]
+      :k==='pedN'?CFG.pedN+'%':CFG[k];
+  });
+}
+// Плотность авто отдельного ползунка не имеет — всегда максимум (CAR_CAP); LOD ИИ авто следует ползунку «Пешеходы» (AI_CAR, v129)
 // v56: пресеты буфера — фиксированные вертикальные разрешения (вправо = выше). Буфер держит высоту пресета
 // (с сохранением аспекта окна), канвас растягивается CSS: 4K на ТВ 1080p = суперсэмплинг x2.
 const RES_PRESETS=[{label:'HD',h:720},{label:'2K',h:1080},{label:'4K',h:2160}];
@@ -8289,7 +8346,7 @@ function scheduleMusic(){
 
 // ═══════════════════ UI ═══════════════════
 const el={};
-for(const id of['topright','autoBadge','fpsHud','modal','helpBubble','loader','loaderMsg','prog','btnHelp','btnSettings','closeModal'])
+for(const id of['topright','autoBadge','fpsHud','modal','helpBubble','loader','loaderMsg','prog','btnHelp','btnSettings','closeModal','btnAutoCfg'])
   el[id]=document.getElementById(id);
 // Версия в шапке настроек и подсказке — всегда из GAME_VERSION
 const setVerH2=document.getElementById('setVerH2');
@@ -8392,43 +8449,50 @@ function applySettings(){
     for(const key of [...farLights.keys()])dropFarLights(key);
   }
   snowGeo.setDrawRange(0,snowOn?SNOW_MAX:0);
-  const setLabel=(k,txt)=>{const v=document.querySelector('.val[data-for="'+k+'"]');if(v)v.textContent=txt;};
-  setLabel('resIdx',RES_PRESETS[clamp(nnz(CFG.resIdx,0),0,2)].label);
-  setLabel('distIdx',['Близко','Средне','Далеко'][clamp(nnz(CFG.distIdx,0),0,2)]);
   PED_CAP=clamp(Math.round((WEAK_DEV?60:130)*CFG.pedN/100),0,220);
   CAR_CAP=WEAK_DEV?12:25; // плотность авто всегда максимальная (ползунок убран)
   PED_TARGET=PED_CAP;CAR_TARGET=CAR_CAP;
-  setLabel('pedN',CFG.pedN+'%');
-  const syncInput=k=>{const r=document.querySelector('input[data-k="'+k+'"]');if(r&&+r.value!==CFG[k])r.value=CFG[k];};
-  syncInput('pedN');syncInput('resIdx');syncInput('lightN');
+  syncSettingsUI(); // v130: вся разметка — переключатели, ползунки, метки — следует за CFG
   syncLightPool();
 }
-document.querySelectorAll('.switch').forEach(sw=>{
+// v130: селекторы только по data-k — иначе скрытый #focusCatch (range без data-k)
+// попадал в обработчик и мог записывать «undefined» в сохранённые настройки.
+document.querySelectorAll('.switch[data-k]').forEach(sw=>{
   const k=sw.dataset.k;
   sw.classList.toggle('on',!!CFG[k]);
   sw.addEventListener('click',()=>{
+    userCfgTouch=true; // ручное изменение — автоматический даунгрейд больше не трогает настройки
     CFG[k]=!CFG[k];
     sw.classList.toggle('on',CFG[k]);
     saveCFG();applySettings();
 initAudio();
   });
 });
-document.querySelectorAll('input[type=range]').forEach(r=>{
+document.querySelectorAll('input[type=range][data-k]').forEach(r=>{
   const k=r.dataset.k;
   r.value=CFG[k];
-  const val=document.querySelector(`.val[data-for="${k}"]`);
-  if(val)val.textContent=CFG[k];
   r.addEventListener('input',()=>{
+    userCfgTouch=true;
     CFG[k]=+r.value;
-    if(val)val.textContent=r.value;
     saveCFG();applySettings();
   });
 });
 applySettings();
+if(FIRST_RUN)saveCFG(); // v130: сохранить автопрофиль первого запуска
+el.btnAutoCfg.addEventListener('click',()=>{
+  userCfgTouch=true;
+  // Если игра уже работала и FPS измерен — профиль по фактическому FPS,
+  // иначе — эвристика по устройству (первый запуск, еще нет кадров замера).
+  const lvl=fpsMeasured?(fpsAvg>=50?2:fpsAvg>=28?1:0):detectAutoLevel();
+  keyToast('Автонастройка: профиль «'+applyAutoProfile(lvl)+'»');
+});
 
 // ═══════════════════ MAIN LOOP ═══════════════════
 let last=performance.now(),fpsFrames=0,fpsTime=0,fpsAvg=60,jsAvg=8,lastCalls=0,lastTris=0; // телеметрия кадра: JS-мс, draw calls, треугольники
-let chunkScanT=0,lastCellX=1e9,lastCellZ=1e9; // сканы чанков — не каждый кадр, а при смене ячейки или раз в 250 мс // автонастройки производительности удалены — всё регулируется вручную в настройках
+const bootTime=performance.now(); // v130: отсчёт для автоматического даунгрейда первого запуска
+let lastAutoCheck=bootTime;
+let chunkScanT=0,lastCellX=1e9,lastCellZ=1e9; // сканы чанков — не каждый кадр, а при смене ячейки или раз в 250 мс
+// Автонастройка первого запуска: профиль по устройству + страховка по FPS (ниже), вручную — кнопка в настройках
 function loop(now){
   requestAnimationFrame(loop);
   const frameT0=performance.now(); // отдельная метка: rAF-время может отставать на секунды-политивс
@@ -8499,6 +8563,14 @@ function loop(now){
   if(fpsTime>=0.5){
     const f=fpsFrames/fpsTime;
     fpsAvg=fpsAvg*0.6+f*0.4;
+    fpsMeasured=true;
+    // v130: страховка первого запуска — если устройство оказалось слабее эвристики
+    // (FPS < 20 спустя 6+ секунд и пользователь ничего не менял вручную), опускаем профиль на ступень.
+    // Проверка раз в 6 с, пока не опустимся на минимум; после любого ручного действия молчим.
+    if(FIRST_RUN&&!userCfgTouch&&autoLevel>0&&now-bootTime>6000&&now-lastAutoCheck>6000){
+      lastAutoCheck=now;
+      if(fpsAvg<20)keyToast('Автонастройка: низкий FPS → профиль «'+applyAutoProfile(autoLevel-1)+'»');
+    }
     if(CFG.fps)el.fpsHud.textContent='FPS: '+Math.round(f)+' · JS '+Math.round(jsAvg*10)/10+'мс · '+lastCalls+' calls · '+Math.round(lastTris/1000)+'k tris · '+BW+'×'+BH;
     fpsFrames=0;fpsTime=0;
   }
