@@ -341,7 +341,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v128';
+const GAME_VERSION='v129';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 try{Object.assign(CFG,JSON.parse(localStorage.getItem(LS_KEY)||'{}'));}catch(e){}
 const WEAK_DEV=(navigator.hardwareConcurrency||8)<=4;
@@ -415,7 +415,6 @@ try{
 let BW=1920,BH=1080;
 const applyRes=()=>{const pr=RES_PRESETS[clamp(nnz(CFG.resIdx,0),0,2)];const p=Math.min(pr.h/Math.max(1,innerHeight),3840/Math.max(1,innerWidth));BW=Math.max(320,Math.round(innerWidth*p));BH=Math.max(180,Math.round(innerHeight*p));renderer.setPixelRatio(1);renderer.setSize(BW,BH,false);updateGlowK();};
 applyRes();
-renderer.setSize(innerWidth,innerHeight);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.5;
@@ -428,7 +427,10 @@ scene.fog=new THREE.FogExp2(FOG_COLOR,FOG_DENSITY);
 
 const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,0.25,260);
 camera.rotation.order='YXZ';
-addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
+// v129: resize должен пересчитывать буфер через applyRes, а не на полный размер окна:
+// иначе ползунок разрешения терял силу после любого resize (на телефоне — даже скрытия
+// адресной строки), буфер прыгал к полному экрану, а HUD и uGlowK рассинхронизировались.
+addEventListener('resize',()=>{applyRes();camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
 
 scene.add(new THREE.HemisphereLight(0xa8bce8,0x3a2a54,1.55));
 const moonLight=new THREE.DirectionalLight(0xb8c6f4,0.8);
@@ -5960,8 +5962,12 @@ function navBlocked(x,z,m){
   return false;
 }
 // клетка навигации (кэш: мир процедурный, но в пределах окна пересчитывается только новое)
+// v129: числовой ключ вместо строки (навBuild перебирает 14к клеток, навInvalidateRect
+// сносит по ~1к на чанк) и исправление кэша: клетки дорог с return 3 раньше вообще не
+// клались в кэш — каждый navBuild и каждый navSnap заново считали их с нуля.
+const navKey=(gx,gz)=>gx*100000+gz;
 function navCellType(gx,gz){
-  const key=gx+'_'+gz;
+  const key=navKey(gx,gz);
   const cv=navCache.get(key);
   if(cv!==undefined)return cv;
   const x=(gx+0.5)*NAV_S,z=(gz+0.5)*NAV_S;
@@ -5972,8 +5978,8 @@ function navCellType(gx,gz){
       if(ss){s=ss;px2=xx;pz2=zz;break;}
     }
   }
-  const v=(s&&!navBlocked(px2,pz2,0.34))?s:0;
-  if(v===1&&roadStripAt(x,z))return 3; // v104: застроенная полоса вне устья/мостика — стена для A*
+  let v=(s&&!navBlocked(px2,pz2,0.34))?s:0;
+  if(v===1&&roadStripAt(x,z))v=3; // v104: застроенная полоса вне устья/мостика — стена для A*
   if(navCache.size>120000)navCache.clear();
   navCache.set(key,v);
   return v;
@@ -5984,7 +5990,7 @@ function navInvalidateRect(x1,z1,x2,z2){
   if(!navCache.size)return;
   const gx1=Math.floor(x1/NAV_S),gx2=Math.floor(x2/NAV_S);
   const gz1=Math.floor(z1/NAV_S),gz2=Math.floor(z2/NAV_S);
-  for(let gx=gx1;gx<=gx2;gx++)for(let gz=gz1;gz<=gz2;gz++)navCache.delete(gx+'_'+gz);
+  for(let gx=gx1;gx<=gx2;gx++)for(let gz=gz1;gz<=gz2;gz++)navCache.delete(navKey(gx,gz));
 }
 // ── Окно навигации вокруг игрока ──
 let navGX0=0,navGZ0=0,navW=0,navH=0,navGrid=null,navBX=1e9,navBZ=1e9,navAge=0;
@@ -6313,10 +6319,40 @@ function rsCostAt(ci,t,self){
   }
   return c>0?c:0;
 }
+// v129: пространственный хеш пешеходов. Запросы «кто рядом» (шаг, толпа, обход, мягкое
+// расталкивание, выбор цели) раньше сканировали ВСЕХ пешеходов при каждом вызове — при 130
+// людях это десятки тысяч проверок за кадр. Теперь перестраивается раз в кадр в updatePeds,
+// а запросы читают только ячейки вокруг точки. До первого rebuild — честный линейный скан.
+const PED_HASH_C=4;               // сторона ячейки, м; окно запроса берётся с запасом по радиусу
+let pedHash=new Map(),pedHashOn=false;
+const _pq=[];                     // переиспользуемый буфер кандидатов (без аллокаций в кадр)
+function pedHashRebuild(){
+  pedHash.clear();
+  for(const p of peds){
+    if(p.dead)continue;
+    const k=Math.floor(p.px/PED_HASH_C)+'_'+Math.floor(p.pz/PED_HASH_C);
+    let a=pedHash.get(k);
+    if(!a){a=[];pedHash.set(k,a);}
+    a.push(p);
+  }
+  pedHashOn=true;
+}
+function pedNear(x,z,r,out){
+  out.length=0;
+  if(!pedHashOn){for(const q of peds)if(!q.dead)out.push(q);return out;}
+  const c=PED_HASH_C;
+  const gx0=Math.floor((x-r)/c),gx1=Math.floor((x+r)/c),gz0=Math.floor((z-r)/c),gz1=Math.floor((z+r)/c);
+  for(let gx=gx0;gx<=gx1;gx++)for(let gz=gz0;gz<=gz1;gz++){
+    const a=pedHash.get(gx+'_'+gz);
+    if(!a)continue;
+    for(let i=0;i<a.length;i++){const q=a[i];if(!q.dead)out.push(q);}
+  }
+  return out;
+}
 // человек прямо по ходу в пределах dist (и стоящие, и идущие)
 function pedAhead(p,vx,vz,dist){
   const r2=dist*dist;
-  for(const q of peds){
+  for(const q of pedNear(p.px,p.pz,dist,_pq)){
     if(q===p)continue;
     const dx=q.px-p.px,dz=q.pz-p.pz;
     if(dx*dx+dz*dz>r2)continue;
@@ -6334,7 +6370,7 @@ const PED_NEAR2=1.44;   // «рядом» — 1.2 м
 // с человеком, с которым уже вплотную. Раньше запрет срабатывал на 0.42 м и «толпой»
 // (3 человека рядом) — пешеходы вставали и ждали друг друга, отсюда пробки на тротуаре.
 function pedStepFree(p,nx,nz){
-  for(const q of peds){
+  for(const q of pedNear(nx,nz,0.6,_pq)){
     if(q===p||q.dead)continue;
     const dx=q.px-nx,dz=q.pz-nz,d2=dx*dx+dz*dz;
     if(d2<0.09)return false;
@@ -6352,7 +6388,7 @@ const PED_SOFT_R=1.25;
 function pedSoftPush(p,ux,uz){
   let sx=0,sz=0;
   const r2=PED_SOFT_R*PED_SOFT_R;
-  for(const q of peds){
+  for(const q of pedNear(p.px,p.pz,PED_SOFT_R,_pq)){
     if(q===p||q.dead)continue;
     const dx=p.px-q.px,dz=p.pz-q.pz,d2=dx*dx+dz*dz;
     if(d2>r2||d2<1e-6)continue;
@@ -6371,7 +6407,7 @@ function pedSoftPush(p,ux,uz){
 // сколько людей рядом с точкой (без самого пешехода)
 function pedCrowdAt(x,z,rad,self){
   let n=0;const r2=rad*rad;
-  for(const q of peds){
+  for(const q of pedNear(x,z,rad,_pq)){
     if(q===self||q.dead)continue;
     const dx=q.px-x,dz=q.pz-z;
     if(dx*dx+dz*dz<r2)n++;
@@ -6389,7 +6425,7 @@ function navRequest(p){
 function navPump(){
   if(!navQueue.length)return;
   let done=0;
-  while(navQueue.length&&done<4){
+  while(navQueue.length&&done<2){ // v129: было 4 A* за кадр — каждый до нескольких мс по сетке 14к клеток; 2 достаточно для плавного назначения маршрутов
     const q=navQueue.shift();
     const p=q.p;
     if(!p||p.dead||p.reqId!==q.id)continue;
@@ -6474,7 +6510,7 @@ function pickGoalSpot(px,pz,exc,bad,self){
       if(pass===0){
         // на месте уже кто-то стоит — тоже не идём
         let busy=false;
-        for(const q of peds){
+        for(const q of pedNear(s.x,s.z,1.1,_pq)){
           if(q===self||q.spd>0.12)continue;
           const qx=q.px-s.x,qz=q.pz-s.z;
           if(qx*qx+qz*qz<1.2){busy=true;break;}
@@ -6978,6 +7014,7 @@ function pedCorridor(px,pz,axis,dir){
 
 function updatePeds(dt){
   const now=performance.now();
+  pedHashRebuild(); // v129: соседи на начало кадра — все запросы pedAI читают этот хеш
   const AI=AI_PED[pedAiLvl()];
   const far2=AI.far*AI.far,near2=AI.near*AI.near;
   const cr=Math.min(90,Math.max(55,1.73/scene.fog.density)),cr2=cr*cr;
@@ -6985,7 +7022,10 @@ function updatePeds(dt){
   const fr=updatePeds.fr;
   // окно навигации перестраивается по мере ухода игрока
   navAge+=dt;
-  if(!navGrid||Math.hypot(player.x-navBX,player.z-navBZ)>6||(navDirty&&navAge>0.8)||navAge>20)navBuild();
+  // v129: пересборка по навDirty реже (1.5 с вместо 0.8) — окно ±90 м и кэш клеток
+  // позволяют терпеть чуть более старую сетку; сдвиг по движению (>6 м) не трогаем,
+  // иначе дальние пешеходы выйдут за окно и потеряют цели.
+  if(!navGrid||Math.hypot(player.x-navBX,player.z-navBZ)>6||(navDirty&&navAge>1.5)||navAge>20)navBuild();
   rsAge+=dt;
   if(!rsLayer||rsAge>0.2)rsBuild();      // маршруты всех пешеходов обновляются 5 раз в секунду
   navPump();
@@ -7434,7 +7474,10 @@ function planIntersections(){
 function updateCars(dt){
   planIntersections();
   // LOD ИИ авто: далёкие машины едут по прямой без сканирования пешеходов/машин/препятствий
-  const CAI=AI_CAR[2]; // ИИ авто всегда полный (отдельный ползунок убран)
+  // v129: LOD авто включён по тому же ползунку «Пешеходы», что и у людей (раньше CAI=AI_CAR[2]
+  // навсегда — быстрый путь для дальних машин был мёртвым кодом). По умолчанию pedN=100 →
+  // уровень 2, поведение не меняется; при меньшей плотности дальние авто едят по прямой.
+  const CAI=AI_CAR[pedAiLvl()];
   const cFar2=CAI.far*CAI.far;
   let _cg=0;while(cars.length<CAR_TARGET&&_cg++<2){
     const c={g:buildCarMesh(Math.random),id:++carSeq};
