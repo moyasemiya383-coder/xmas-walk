@@ -342,7 +342,7 @@ function mergeGeos(geos){
 // ═══════════════════ CONFIG ═══════════════════
 const LS_KEY='xmaswalk.v7';
 // Актуальная версия игры — единственный источник: заголовок настроек, лоадер и подсказка берутся отсюда
-const GAME_VERSION='v130';
+const GAME_VERSION='v131';
 const CFG={snow:true,music:true,vol:30,idle:10,fps:true,moveSpeed:7,farGeo:true};
 let savedRaw=null;
 try{savedRaw=localStorage.getItem(LS_KEY);}catch(e){}
@@ -7963,6 +7963,7 @@ function updateAutoWalk(dt){
   const bv=(autoWalk.blendV===undefined?1:Math.min(1,autoWalk.blendV+dt/1.2));
   autoWalk.blendV=bv;
   const spdK=bv<1?bv*bv*(3-2*bv):1;
+  const prevPos=autoWalk.pos; // v131: откат позиции при упоре — иначе авто проталкивается сквозь щели
   autoWalk.pos+=autoWalk.dir*spd*dt*spdK*(autoWalk.slowS===undefined?(autoWalk.slow||1):autoWalk.slowS);
   if(autoWalk.dir*(autoWalk.pos-autoWalk.node)>0){
     if(Math.random()<0.09){
@@ -7989,10 +7990,26 @@ function updateAutoWalk(dt){
     if(lcNow>=mid)latT=Math.max(latT,hit.l2+0.55);
     else latT=Math.min(latT,hit.l1-0.55);
   }
+  const prevX=player.x,prevZ=player.z;
   if(autoWalk.axis==='z'){player.x=latT;player.z=autoWalk.pos;}
   else{player.x=autoWalk.pos;player.z=latT;}
   const rc=collide(player.x,player.z,0.5);
-  player.x=rc[0];player.z=rc[1];
+  const corr=Math.hypot(rc[0]-player.x,rc[1]-player.z);
+  if(overlapsAny(rc[0],rc[1],0.5)||corr>0.75){
+    // v131: узкая щель (осталось наложение) или большой сдвиг от среза угла —
+    // не проталкиваемся в переулок: откатываем шаг и останавливаем продвижение.
+    player.x=prevX;player.z=prevZ;
+    autoWalk.pos=prevPos;
+    autoWalk.blockedT=(autoWalk.blockedT||0)+dt;
+    autoWalk.slowS=0.15;
+    if(autoWalk.blockedT>0.8){ // упёрлись — разворачиваемся, чтобы не стоять вечно
+      autoWalk.blockedT=0;autoWalk.dir*=-1;autoWalk.hold=false;
+      autoWalk.node=nnz(nextSVal(autoWalk.pos,autoWalk.dir),autoWalk.pos+autoWalk.dir*20);
+    }
+  }else{
+    autoWalk.blockedT=0;
+    player.x=rc[0];player.z=rc[1];
+  }
   const ty=autoWalk.axis==='z'?(autoWalk.dir>0?Math.PI:0):(autoWalk.dir>0?-Math.PI/2:Math.PI/2);
   const m=((autoWalk.line%44)+44)%44;
   const along=autoWalk.axis==='z'?player.z:player.x;
@@ -8039,6 +8056,19 @@ function collide(px,pz,r){
   }
   return [px,pz];
 }
+// v131: true, если круг радиуса r после разрешения коллизии ВСЁ ЕЩЁ налегает на препятствие.
+// Значит развести его невозможно (щель уже тела) — сквозь такую щель проходить нельзя,
+// иначе коллайдер «проталкивает» игрока через узкий проход между домами в переулок.
+function overlapsAny(px,pz,r){
+  const boxes=nearbyAABBs(px,pz);
+  const rr=(r-0.002)*(r-0.002);
+  for(const b of boxes){
+    const cx=clamp(px,b.x1,b.x2),cz=clamp(pz,b.z1,b.z2);
+    const dx=px-cx,dz=pz-cz;
+    if(dx*dx+dz*dz<rr)return true;
+  }
+  return false;
+}
 function updateManual(dt,mx,mz){
   const spd=CFG.moveSpeed;
   const len=Math.hypot(mx,mz);
@@ -8073,7 +8103,9 @@ function updateManual(dt,mx,mz){
   player.x+=player.vx*dt;
   player.z+=player.vz*dt;
   const r2=collide(player.x,player.z,0.5);
-  player.x=r2[0];player.z=r2[1];
+  if(overlapsAny(r2[0],r2[1],0.5)){ // v131: щель уже тела — возвращаемся, а не протискиваемся
+    player.x=px0;player.z=pz0;player.vx=0;player.vz=0;player.ivx=0;player.ivz=0;
+  }else{player.x=r2[0];player.z=r2[1];}
   if(ice&&dt>1e-4){ // в борт не вдавливаемся: скорость = реальное смещение
     player.ivx=(player.x-px0)/dt;
     player.ivz=(player.z-pz0)/dt;
@@ -8577,9 +8609,28 @@ function loop(now){
 }
 
 // ═══════════════════ BOOT ═══════════════════
+// v131: во время загрузки строим ВЕСЬ стартовый мир — ближнее кольцо R и (если включена
+// дальняя геометрия) дальнее кольцо FAR_R. Раньше boot строил только 5×5 чанков, а остальные
+// добивались уже в игре по бюджету кадра — первые 3–6 секунд были фризами от генерации.
+// Элементы списка: [ix, iz, isFar]. Ближние — по возрастанию расстояния, затем дальние.
 const bootList=[];
-for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++)bootList.push([dx,dz]);
+{
+  const pcx=Math.floor(player.x/CELL),pcz=Math.floor(player.z/CELL);
+  const near=[],far=[];
+  for(let dx=-R;dx<=R;dx++)for(let dz=-R;dz<=R;dz++)near.push([pcx+dx,pcz+dz,dx*dx+dz*dz]);
+  near.sort((a,b)=>a[2]-b[2]);
+  for(const c of near)bootList.push([c[0],c[1],0]);
+  if(CFG.farGeo){
+    for(let dx=-FAR_R;dx<=FAR_R;dx++)for(let dz=-FAR_R;dz<=FAR_R;dz++){
+      if(Math.max(Math.abs(dx),Math.abs(dz))<=R)continue;
+      far.push([pcx+dx,pcz+dz,dx*dx+dz*dz]);
+    }
+    far.sort((a,b)=>a[2]-b[2]);
+    for(const c of far)bootList.push([c[0],c[1],1]);
+  }
+}
 const bootTotal=bootList.length;
+let bootPhase=0,bootSpawnTries=0,bootCarTries=0; // v131: фазы — мир → заселение → шейдеры
 const bootMsgs=['Создание заснеженного города…','Развешиваем гирлянды…','Наряжаем ёлку…','Открываем рождественский базар…','Включаем фонари…'];
 let bootDone=false,pendingStart=false;
 const startGame=()=>{
@@ -8611,15 +8662,65 @@ const gpPoll=setInterval(()=>{
   const gps=navigator.getGamepads?navigator.getGamepads():[];
   for(const gp of gps)if(gpActive(gp)){startGame();break;}
 },200);
+// v131: предкомпиляция шейдеров до старта. Иначе каждый материал компилируется на первом
+// кадре игры и даёт фриз (особенно на слабых GPU). Пробы добавляют материалы, которых ещё
+// нет в сцене (юбки MAT_CLOTH, салют fwMat и все glow-материалы как Points).
+function precompileShaders(){
+  const probeGeos=[],group=new THREE.Group();
+  const boxGeo=new THREE.BoxGeometry(1,1,1);probeGeos.push(boxGeo);
+  const meshProbe=new THREE.Mesh(boxGeo,MAT_CLOTH);meshProbe.position.set(0,-500,0);group.add(meshProbe);
+  const ptsGeo=new THREE.BufferGeometry();
+  ptsGeo.setAttribute('position',new THREE.Float32BufferAttribute([0,-500,0],3));
+  ptsGeo.setAttribute('pcolor',new THREE.Float32BufferAttribute([1,1,1],3));
+  ptsGeo.setAttribute('size',new THREE.Float32BufferAttribute([1],1));
+  probeGeos.push(ptsGeo);
+  for(const m of[MAT_GLOW_PTS,MAT_BEACON,MAT_FAR_PTS,MAT_SKY_PTS,MAT_SNOWY,fwMat]){
+    if(m)group.add(new THREE.Points(ptsGeo,m));
+  }
+  scene.add(group);
+  const fwVis=fwPts.visible,snowVis=snowPts.visible;
+  fwPts.visible=true;snowPts.visible=true;
+  try{renderer.compile(scene,camera);}catch(e){console.warn('precompile shaders:',e);}
+  fwPts.visible=fwVis;snowPts.visible=snowVis;
+  scene.remove(group);
+  for(const g of probeGeos)g.dispose();
+}
 function boot(){
   const t0=performance.now();
-  while(bootList.length&&performance.now()-t0<12){
-    const [dx,dz]=bootList.shift();
-    try{buildChunk(dx,dz);}catch(e){showFatal('Ошибка генерации города: '+e.message);throw e;}
+  if(bootPhase===0){ // ── фаза мира: все ближние и дальние чанки стартового окна ──
+    while(bootList.length&&performance.now()-t0<12){
+      const c=bootList.shift();
+      try{ if(c[2])buildFarLights(c[0],c[1]); else buildChunk(c[0],c[1]); }
+      catch(e){showFatal('Ошибка генерации города: '+e.message);throw e;}
+    }
+    el.prog.style.width=(100*(1-bootList.length/bootTotal))+'%';
+    el.loaderMsg.textContent=bootMsgs[Math.min(bootMsgs.length-1,Math.floor((1-bootList.length/bootTotal)*bootMsgs.length))];
+    if(bootList.length){requestAnimationFrame(boot);return;}
+    bootPhase=1;
+    try{navBuild();}catch(e){console.warn('navBuild at boot:',e);} // окно навигации до заселения
   }
-  el.prog.style.width=(100*(1-bootList.length/bootTotal))+'%';
-  el.loaderMsg.textContent=bootMsgs[Math.min(bootMsgs.length-1,Math.floor((1-bootList.length/bootTotal)*bootMsgs.length))];
-  if(bootList.length){requestAnimationFrame(boot);return;}
+  if(bootPhase===1){ // ── фаза заселения: пешеходы и машины появляются до старта ──
+    el.loaderMsg.textContent='Заселяем город…';
+    for(let k=0;k<4&&peds.length<PED_TARGET&&bootSpawnTries<600&&performance.now()-t0<12;k++){
+      bootSpawnTries++;
+      try{spawnPedGroup();}catch(e){console.warn('boot spawn ped:',e);}
+    }
+    for(let k=0;k<2&&cars.length<CAR_TARGET&&bootCarTries<60&&performance.now()-t0<12;k++){
+      bootCarTries++;
+      try{
+        const c={g:buildCarMesh(Math.random),id:++carSeq};
+        scene.add(c.g);respawnCar(c,false);cars.push(c);
+      }catch(e){console.warn('boot spawn car:',e);}
+    }
+    const pedsDone=peds.length>=PED_TARGET||bootSpawnTries>=600;
+    const carsDone=cars.length>=CAR_TARGET||bootCarTries>=60;
+    if(!pedsDone||!carsDone){requestAnimationFrame(boot);return;}
+    planIntersections();
+    bootPhase=2;
+  }
+  // ── фаза шейдеров: один раз компилируем всё, что будет в игре ──
+  el.loaderMsg.textContent='Включаем свет…';
+  precompileShaders();
   bootDone=true;
   window.__xmasBooted=true;
   el.loaderMsg.textContent='🎄 Коснитесь экрана, нажмите клавишу или OK на пульте · '+GAME_VERSION;
